@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { basePageUrl, fetchSitemapUrls, mapWithConcurrency } from "../scripts/scrape";
+import { basePageUrl, fetchSitemapUrls, mapWithConcurrency, withRetry } from "../scripts/scrape";
 
 describe("scrape runtime", () => {
   it("respects the store concurrency limit while preserving result order", async () => {
@@ -44,5 +44,41 @@ describe("scrape runtime", () => {
 
     assert.deepEqual(requested, ["https://store.test/index.xml", "https://store.test/products.xml"]);
     assert.deepEqual(urls, ["https://store.test/a.html", "https://store.test/b.html"]);
+  });
+
+  it("retries rate-limited requests with growing backoff", async () => {
+    const attempts: number[] = [];
+    let call = 0;
+    const waits: number[] = [];
+
+    const result = await withRetry(
+      async () => {
+        call += 1;
+        attempts.push(call);
+        if (call < 3) throw new Error("HTTP 429");
+        return "ok";
+      },
+      { attempts: 4, baseDelayMs: 10, sleep: async (ms) => { waits.push(ms); }, shouldRetry: (e) => /429|503|429/.test(String((e as Error).message)) },
+    );
+
+    assert.equal(result, "ok");
+    assert.deepEqual(attempts, [1, 2, 3]);
+    // Backoff must grow, never stay flat or shrink.
+    assert.equal(waits.length, 2);
+    assert.ok(waits[1] > waits[0], `esperaba espera creciente, obtuve ${waits.join(",")}`);
+  });
+
+  it("does not retry permanent client errors", async () => {
+    let call = 0;
+    await assert.rejects(
+      withRetry(
+        async () => {
+          call += 1;
+          throw new Error("HTTP 404");
+        },
+        { attempts: 4, baseDelayMs: 1, sleep: async () => {}, shouldRetry: (e) => /429|503/.test(String((e as Error).message)) },
+      ),
+    );
+    assert.equal(call, 1);
   });
 });

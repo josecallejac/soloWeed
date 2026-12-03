@@ -48,13 +48,16 @@ export type ScrapeRunOptions = {
 const MAX_PAGES_PER_STORE = Number(process.env.SCRAPE_LIMIT_PER_STORE ?? 35);
 const MAX_CANDIDATES_PER_STORE = MAX_PAGES_PER_STORE * 12;
 const MAX_DISCOVERY_PAGES_PER_STORE = Math.max(20, MAX_PAGES_PER_STORE * 2);
-const REQUEST_DELAY_MS = Number(process.env.SCRAPE_DELAY_MS ?? 350);
+const REQUEST_DELAY_MS = Number(process.env.SCRAPE_DELAY_MS ?? 800);
 const REQUEST_TIMEOUT_MS = Number(process.env.SCRAPE_TIMEOUT_MS ?? 20_000);
 const REFRESH_LIMIT = Number(process.env.REFRESH_LIMIT ?? 0);
-const configuredStoreConcurrency = Number(process.env.SCRAPE_STORE_CONCURRENCY ?? 3);
+// El 3 de diciembre las 6 tiendas bloquearon todas las peticiones (0 guardados).
+// Con 3 tiendas en paralelo y 350 ms el ritmo efectivo era ~8,5 req/s por IP:
+// demasiado para sitios pequenos. Bajamos a 2 en paralelo y 800 ms de pausa.
+const configuredStoreConcurrency = Number(process.env.SCRAPE_STORE_CONCURRENCY ?? 2);
 export const STORE_CONCURRENCY = Number.isFinite(configuredStoreConcurrency)
   ? Math.max(1, Math.min(6, Math.floor(configuredStoreConcurrency)))
-  : 3;
+  : 2;
 const configuredSaveBatchSize = Number(process.env.SCRAPE_SAVE_BATCH_SIZE ?? 100);
 export const SAVE_BATCH_SIZE = Number.isFinite(configuredSaveBatchSize)
   ? Math.max(1, Math.min(500, Math.floor(configuredSaveBatchSize)))
@@ -2672,7 +2675,52 @@ function hasProductLikeMetaPath(path: string) {
   return CANDIDATE_KEYWORDS.some((keyword) => path.includes(keyword.replace(/\s+/g, "-")));
 }
 
+export type RetryOptions = {
+  attempts: number;
+  baseDelayMs: number;
+  sleep?: (ms: number) => Promise<void>;
+  shouldRetry?: (error: unknown) => boolean;
+};
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// Los bloqueos por limite de peticiones (429/503) son transitorios: reintentar con
+// espera creciente recupera el scrape sin golpear mas al servidor remoto.
+const isTransientError = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  return /HTTP (429|503|502|504)/.test(message) || /ECONNRESET|ETIMEDOUT|fetch failed/i.test(message);
+};
+
+export async function withRetry<T>(operation: () => Promise<T>, options: RetryOptions): Promise<T> {
+  const attempts = Math.max(1, Math.floor(options.attempts));
+  const sleep = options.sleep ?? defaultSleep;
+  const shouldRetry = options.shouldRetry ?? isTransientError;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts || !shouldRetry(error)) break;
+      // Espera exponencial con tope, para no crecer sin limite.
+      const delay = Math.min(options.baseDelayMs * 2 ** (attempt - 1), 30_000);
+      await sleep(delay);
+    }
+  }
+
+  throw lastError;
+}
+
 export async function fetchText(url: string) {
+  return withRetry(() => fetchTextOnce(url), {
+    attempts: Number(process.env.SCRAPE_RETRY_ATTEMPTS ?? 3),
+    baseDelayMs: Number(process.env.SCRAPE_RETRY_BASE_MS ?? 2_000),
+    shouldRetry: isTransientError,
+  });
+}
+
+async function fetchTextOnce(url: string) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
