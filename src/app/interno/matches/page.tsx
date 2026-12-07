@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireAdmin } from "@/lib/auth";
+import { RETIRED_STORE_SLUGS } from "@/lib/store-visibility";
 import { LogoutButton } from "../logout-button";
 import { buildMatchSuggestions } from "@/lib/matching";
 import { MatchSuggestionsClient } from "./match-client";
@@ -10,6 +11,14 @@ import { MatchSuggestionsClient } from "./match-client";
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 30;
+
+const NON_RETIRED_STORE_WHERE: Prisma.StoreWhereInput = {
+  slug: { notIn: [...RETIRED_STORE_SLUGS] },
+};
+
+const NON_RETIRED_OFFER_WHERE: Prisma.OfferWhereInput = {
+  store: NON_RETIRED_STORE_WHERE,
+};
 
 type InternalMatchesProps = {
   searchParams?: Promise<{
@@ -168,7 +177,9 @@ type ReviewFilters = {
 };
 
 async function getMatchReviewData(selectedCategory: string, selectedStatus: string, filters: ReviewFilters = {}) {
-  const where: Prisma.OfferWhereInput = selectedCategory ? { category: selectedCategory } : {};
+  const where: Prisma.OfferWhereInput = selectedCategory
+    ? { ...NON_RETIRED_OFFER_WHERE, category: selectedCategory }
+    : NON_RETIRED_OFFER_WHERE;
   const [rawOffers, decisions, categories, brands, stores, pending, approved, rejected] = await Promise.all([
     prisma.offer.findMany({
       where,
@@ -176,9 +187,19 @@ async function getMatchReviewData(selectedCategory: string, selectedStatus: stri
       orderBy: [{ category: "asc" }, { brand: "asc" }, { price: "asc" }],
     }),
     getMatchDecisions(),
-    prisma.offer.findMany({ distinct: ["category"], orderBy: { category: "asc" }, select: { category: true } }),
-    prisma.offer.findMany({ distinct: ["brandKey"], orderBy: { brandKey: "asc" }, select: { brandKey: true }, where: { brandKey: { not: null } } }),
-    prisma.store.findMany({ orderBy: { name: "asc" }, select: { name: true } }),
+    prisma.offer.findMany({
+      where: NON_RETIRED_OFFER_WHERE,
+      distinct: ["category"],
+      orderBy: { category: "asc" },
+      select: { category: true },
+    }),
+    prisma.offer.findMany({
+      distinct: ["brandKey"],
+      orderBy: { brandKey: "asc" },
+      select: { brandKey: true },
+      where: { ...NON_RETIRED_OFFER_WHERE, brandKey: { not: null } },
+    }),
+    prisma.store.findMany({ where: NON_RETIRED_STORE_WHERE, orderBy: { name: "asc" }, select: { name: true } }),
     countMatchDecisions("pending"),
     countMatchDecisions("approved"),
     countMatchDecisions("rejected"),
@@ -277,13 +298,30 @@ async function getMatchReviewData(selectedCategory: string, selectedStatus: stri
 
 async function getMatchDecisions() {
   return prisma.$queryRaw<Array<{ candidateOfferId: number; seedOfferId: number; status: string }>>`
-    SELECT "seedOfferId", "candidateOfferId", "status" FROM "MatchDecision"
+    SELECT md."seedOfferId", md."candidateOfferId", md."status"
+    FROM "MatchDecision" md
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM "Offer" o
+      JOIN "Store" s ON s."id" = o."storeId"
+      WHERE o."id" IN (md."seedOfferId", md."candidateOfferId")
+        AND s."slug" IN (${Prisma.join([...RETIRED_STORE_SLUGS])})
+    )
   `;
 }
 
 async function countMatchDecisions(status: string) {
   const rows = await prisma.$queryRaw<Array<{ count: bigint }>>`
-    SELECT COUNT(*) AS count FROM "MatchDecision" WHERE "status" = ${status}
+    SELECT COUNT(*) AS count
+    FROM "MatchDecision" md
+    WHERE md."status" = ${status}
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "Offer" o
+        JOIN "Store" s ON s."id" = o."storeId"
+        WHERE o."id" IN (md."seedOfferId", md."candidateOfferId")
+          AND s."slug" IN (${Prisma.join([...RETIRED_STORE_SLUGS])})
+      )
   `;
 
   return Number(rows[0]?.count ?? 0);

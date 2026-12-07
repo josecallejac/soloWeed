@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { VISIBLE_STORE_WHERE } from "@/lib/store-visibility";
 import { getAssortmentGap, getPriceIntelligence } from "../../interno/inteligencia-precios/data";
 import { PricingReport } from "./pricing-report";
 
@@ -17,21 +18,11 @@ type PublicPricingPageProps = {
 
 async function getStoreByToken(token: string) {
   if (!token) return null;
-  return prisma.store.findFirst({ where: { shareToken: token, enabled: true } });
+  return prisma.store.findFirst({ where: { shareToken: token, ...VISIBLE_STORE_WHERE } });
 }
 
 export default async function PublicPricingPage({ params }: PublicPricingPageProps) {
   const { token } = await params;
-  const configuredPreviewToken = process.env.PRICING_DEMO_TOKEN?.trim();
-  const previewToken = configuredPreviewToken || (process.env.NODE_ENV === "development" ? "friendlygrow-preview" : null);
-
-  // Vista simulada y aislada de PostgreSQL. En desarrollo conserva el token
-  // conocido; en Docker productivo solo existe si se configura explícitamente
-  // un token largo en PRICING_DEMO_TOKEN.
-  if (previewToken && token === previewToken) {
-    const { friendlyGrowPreview } = await import("./preview-data");
-    return <PricingReport storeName="Friendly Grow" data={friendlyGrowPreview.data} gap={friendlyGrowPreview.gap} />;
-  }
 
   const store = await getStoreByToken(token);
   if (!store) notFound();

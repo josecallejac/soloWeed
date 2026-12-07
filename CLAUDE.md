@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-SoloWeed: a price comparator (inspired by SoloTodo) for cannabis paraphernalia in Chile — bongs, pipes, grinders, rolling papers, vaporizers, etc. It does not sell anything; it scrapes six stores and links to them. Stack: Next.js 16 App Router + TypeScript + Tailwind 4, Prisma + **PostgreSQL**, Cheerio for scraping.
+SoloWeed: a price comparator (inspired by SoloTodo) for cannabis paraphernalia in Chile — bongs, pipes, grinders, rolling papers, vaporizers, etc. It does not sell anything; it scrapes five active stores and links to them. Stack: Next.js 16 App Router + TypeScript + Tailwind 4, Prisma + **PostgreSQL**, Cheerio for scraping.
 
 Store IDs are not contiguous — hardcode them from this table, never assume:
 
@@ -15,7 +15,8 @@ Store IDs are not contiguous — hardcode them from this table, never assume:
 | Piranha | 3 | PrestaShop |
 | GrowBarato Chile | 4 | PrestaShop |
 | Kushbreak | 8 | Jumpseller |
-| Friendly Grow | 24 | Jumpseller |
+
+Historical note: Friendly Grow (id 24, Jumpseller) was retired from active scraping; manual database retirement is handled separately via `scripts/retire-friendlygrow.sql` (see `docs/RUNBOOK.md`).
 
 **The detailed operational docs are in Spanish and are the source of truth.** Read in this order when touching the corresponding area: `AGENTS.md` (summary), `docs/PROJECT_RULES.md` (invariants), `docs/RUNBOOK.md` (exact commands), `docs/SCRAPER_RULES.md`, `docs/MATCHING_AND_SLUGS.md`, `docs/DATA_MODEL.md`, `docs/HANDOFF.md`.
 
@@ -64,17 +65,17 @@ $env:MATCH_IMG_CATEGORIES="Bongs,Pipas"; npm run match:image
 npm run match:embedding        # CLIP; run AFTER match:image, it reuses its image cache
 
 # Triage the (multi-MB) match logs into a compact CSV instead of reading them
-$env:TRIAGE_FROZEN="7"; npx tsx scripts/triage-matches.ts <log>   # = store count + 1
+$env:TRIAGE_FROZEN="6"; npx tsx scripts/triage-matches.ts <log>   # = store count + 1
 
 # Targeted growth search: product of N stores -> orphans of the stores it lacks
-$env:UPGRADE_STORES="friendlygrow"; $env:UPGRADE_LEVELS="2,3,4,5"; npx tsx scripts/find-store-upgrades.ts
-$env:IMGUP_STORE="friendlygrow"; $env:IMGUP_LEVELS="4"; npx tsx scripts/find-store-upgrades-by-image.ts
+$env:UPGRADE_STORES="kushbreak"; $env:UPGRADE_LEVELS="2,3,4"; npx tsx scripts/find-store-upgrades.ts
+$env:IMGUP_STORE="kushbreak"; $env:IMGUP_LEVELS="4"; npx tsx scripts/find-store-upgrades-by-image.ts
 
 # Orphan <-> orphan by image: finds products that don't exist as a `Product` row
 # yet. ALWAYS measure the signal first — it reports recall on human-verified
 # pairs, which is what makes an empty sweep mean anything (FG: only 14%).
-$env:SIGNAL_STORE="friendlygrow"; npx tsx scripts/measure-image-signal-power.ts
-$env:ORPHIMG_STORE="friendlygrow"; npx tsx scripts/find-orphan-pairs-by-image.ts
+$env:SIGNAL_STORE="kushbreak"; npx tsx scripts/measure-image-signal-power.ts
+$env:ORPHIMG_STORE="kushbreak"; npx tsx scripts/find-orphan-pairs-by-image.ts
 
 npm run catalog:audit:export   # export catalog audit
 npm run brand:backfill         # backfill brandKey

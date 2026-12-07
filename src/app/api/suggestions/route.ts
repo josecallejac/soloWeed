@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSearchTerms } from "@/lib/catalog-search";
 import { normalizeForSearch } from "@/lib/tokenize";
+import { VISIBLE_OFFER_WHERE } from "@/lib/store-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
   try {
     const products = await prisma.product.findMany({
       where: {
-        offers: { some: { store: { enabled: true } } },
+        offers: { some: VISIBLE_OFFER_WHERE },
         AND: terms.map((term) => ({
           OR: [
             { normalizedName: { contains: term } },
@@ -53,7 +54,7 @@ export async function GET(request: Request) {
     const brands = await prisma.product.findMany({
       where: {
         brand: { not: null, contains: query, mode: "insensitive" },
-        offers: { some: { store: { enabled: true } } },
+        offers: { some: VISIBLE_OFFER_WHERE },
       },
       select: { brand: true },
       distinct: ["brand"],

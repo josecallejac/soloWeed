@@ -23,7 +23,7 @@
 //   $env:WORKLIST_STORE="kushbreak"; npx tsx scripts/find-store-brand-worklist.ts
 //
 // Env:
-//   WORKLIST_STORE  slug de la tienda foco   (default "friendlygrow")
+//   WORKLIST_STORE  slug de la tienda foco   (default "kushbreak")
 //   WORKLIST_OUT    ruta del CSV             (default reports/<store>-brand-worklist.csv)
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -32,7 +32,7 @@ import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import { classifyProduct } from "./scrape";
 
-const STORE = (process.env.WORKLIST_STORE ?? "friendlygrow").trim();
+const STORE = (process.env.WORKLIST_STORE ?? "kushbreak").trim();
 const OUT = process.env.WORKLIST_OUT ?? path.join("reports", `${STORE}-brand-worklist.csv`);
 
 function cell(value: string): string {
@@ -133,7 +133,7 @@ async function main() {
   // Se imprime POR OFERTA, no como grilla marca x producto: dentro de una marca
   // lo que decide es el MODELO, y eso se lee comparando el titulo de la huerfana
   // contra el nombre del producto. El solapamiento de palabras solo ordena; que
-  // de 0 es la respuesta normal cuando FG vende un modelo que nadie curo.
+  // de 0 es la respuesta normal cuando la tienda foco vende un modelo que nadie curo.
   const stop = new Set([
     "de", "la", "el", "los", "las", "para", "con", "y", "en", "del", "por", "a", "vaporizador",
     "pipa", "bong", "repuesto", "kit", "premium", "original",

@@ -25,7 +25,7 @@
 //   $env:SIGNAL_STORE="kushbreak"; npx tsx scripts/measure-image-signal-power.ts
 //
 // Env:
-//   SIGNAL_STORE   slug de la tienda a medir  (default "friendlygrow")
+//   SIGNAL_STORE   slug de la tienda a medir  (default "kushbreak")
 //   SIGNAL_SAMPLE  pares del resto a muestrear como referencia (default 600)
 //   SIGNAL_DIST    umbral dHash a evaluar     (default 140)
 //   SIGNAL_SIM     umbral CLIP a evaluar      (default 0.93)
@@ -34,7 +34,7 @@ import { prisma } from "../src/lib/prisma";
 import { computeHash, fetchImage, hammingDistance, type OfferRow } from "./match-by-image";
 import { computeEmbeddings, cosineSimilarity } from "./match-by-embedding";
 
-const STORE = (process.env.SIGNAL_STORE ?? "friendlygrow").trim();
+const STORE = (process.env.SIGNAL_STORE ?? "kushbreak").trim();
 const SAMPLE = Number(process.env.SIGNAL_SAMPLE ?? "600");
 const DIST_THRESHOLD = Number(process.env.SIGNAL_DIST ?? "140");
 const SIM_THRESHOLD = Number(process.env.SIGNAL_SIM ?? "0.93");

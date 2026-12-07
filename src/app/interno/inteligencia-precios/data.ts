@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { VISIBLE_OFFER_WHERE, VISIBLE_STORE_WHERE, visibleStoreSql } from "@/lib/store-visibility";
 
 export const ALERT_WINDOW_DAYS = 14;
 export const DATA_FRESHNESS_DAYS = 8;
@@ -124,7 +125,7 @@ export async function getAssortmentGap(storeId: number) {
         modelSlug: true,
         category: true,
         offers: {
-          where: { store: { enabled: true } },
+          where: VISIBLE_OFFER_WHERE,
           select: {
             storeId: true,
             price: true,
@@ -139,7 +140,7 @@ export async function getAssortmentGap(storeId: number) {
     // Marcas que la tienda trabaja, contando también sus ofertas huérfanas: si la
     // vende pero no está curada, NO es una brecha de marca y decirlo sería falso.
     prisma.offer.findMany({
-      where: { storeId, brandKey: { not: null } },
+      where: { storeId, ...VISIBLE_OFFER_WHERE, brandKey: { not: null } },
       select: { brandKey: true, modelKey: true, category: true },
     }),
   ]);
@@ -173,7 +174,10 @@ export async function getStoreClickStats(storeId: number): Promise<StoreClickSta
   ]);
   const productIds = byProductRaw.map((row) => row.productId).filter((id): id is number => id !== null);
   const products = productIds.length > 0
-    ? await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } })
+    ? await prisma.product.findMany({
+        where: { id: { in: productIds }, offers: { some: VISIBLE_OFFER_WHERE } },
+        select: { id: true, name: true },
+      })
     : [];
   const productNames = new Map(products.map((product) => [product.id, product.name]));
 
@@ -181,11 +185,11 @@ export async function getStoreClickStats(storeId: number): Promise<StoreClickSta
     total,
     last30Days,
     previous30Days,
-    topProducts: byProductRaw.map((row) => ({
-      id: row.productId!,
-      name: productNames.get(row.productId!) ?? `Producto ${row.productId}`,
-      clicks: row._count,
-    })),
+    topProducts: byProductRaw.flatMap((row) => {
+      if (row.productId === null) return [];
+      const name = productNames.get(row.productId);
+      return name ? [{ id: row.productId, name, clicks: row._count }] : [];
+    }),
   };
 }
 
@@ -301,7 +305,7 @@ export async function getPriceIntelligence(storeId: number) {
     FROM "Product" p
     JOIN "Offer" o ON o."productId" = p."id"
     JOIN "Store" s ON s."id" = o."storeId"
-    WHERE s."enabled"
+    WHERE ${visibleStoreSql("s")}
       AND o."inStock"
       AND o."price" > 0
       AND o."currency" = 'CLP'
@@ -309,14 +313,14 @@ export async function getPriceIntelligence(storeId: number) {
     GROUP BY p."id", o."storeId", s."name"
     ORDER BY p."id", MIN(o."price") ASC
   `,
-    prisma.offer.count({ where: { storeId } }),
-    prisma.offer.count({ where: { storeId, lastSeenAt: { gte: freshnessCutoff } } }),
+    prisma.offer.count({ where: { storeId, ...VISIBLE_OFFER_WHERE } }),
+    prisma.offer.count({ where: { storeId, ...VISIBLE_OFFER_WHERE, lastSeenAt: { gte: freshnessCutoff } } }),
     prisma.offer.count({
-      where: { storeId, productId: { not: null }, lastSeenAt: { gte: freshnessCutoff } },
+      where: { storeId, ...VISIBLE_OFFER_WHERE, productId: { not: null }, lastSeenAt: { gte: freshnessCutoff } },
     }),
-    prisma.store.count({ where: { enabled: true } }),
+    prisma.store.count({ where: VISIBLE_STORE_WHERE }),
     prisma.offer.findFirst({
-      where: { storeId },
+      where: { storeId, ...VISIBLE_OFFER_WHERE },
       orderBy: { lastSeenAt: "desc" },
       select: { lastSeenAt: true },
     }),
@@ -424,7 +428,7 @@ async function getUndercutAlerts(storeId: number, allPositions: PositionRow[]): 
       price: { gt: 0 },
       currency: "CLP",
       lastSeenAt: { gte: freshnessCutoff },
-      store: { enabled: true },
+      ...VISIBLE_OFFER_WHERE,
     },
     select: {
       id: true,

@@ -31,6 +31,7 @@ import {
   type BasketSharePayload,
 } from "@/lib/basket-share";
 import { formatPrice } from "@/lib/format";
+import { isRetiredStoreSlug } from "@/lib/retired-stores";
 
 type SharedBasketState = {
   payload: BasketSharePayload;
@@ -65,6 +66,7 @@ export function BasketWorkspace() {
     return items.map((item) => byId.get(item.id)).filter((product): product is BasketProduct => Boolean(product));
   }, [catalog.products, items]);
   const productById = useMemo(() => new Map(orderedProducts.map((product) => [product.id, product])), [orderedProducts]);
+  const missingIdsSet = useMemo(() => new Set(catalog.missingIds), [catalog.missingIds]);
   const quantities = useMemo(() => new Map(items.map((item) => [item.id, getBasketQuantity(item)])), [items]);
   const calculation = useMemo(
     () => calculateBasket(orderedProducts, { quantities, shipping: shippingCollection.items }),
@@ -90,9 +92,10 @@ export function BasketWorkspace() {
 
   function removeItem(id: number) {
     const item = items.find((entry) => entry.id === id);
+    const product = productById.get(id);
     const result = basket.update((current) => current.filter((entry) => entry.id !== id));
     if (result.ok && item) {
-      trackAnalytics("canasta-eliminada", { categoria: item.category, producto_id: item.id });
+      trackAnalytics("canasta-eliminada", { categoria: product?.category ?? "No disponible", producto_id: item.id });
     }
   }
 
@@ -134,7 +137,19 @@ export function BasketWorkspace() {
 
   async function shareBasket() {
     if (items.length === 0) return;
-    const fragment = encodeBasketShareFragment(items, shippingCollection.items);
+    const shareableItems = items.filter((item) => productById.has(item.id));
+    if (shareableItems.length === 0) {
+      setShareStatus(
+        catalog.isLoading
+          ? "Espera a que se verifique la canasta para compartir."
+          : catalog.error
+            ? "No se pudieron verificar los productos para compartir."
+            : "No hay productos disponibles para compartir.",
+      );
+      return;
+    }
+    const shareableShipping = shippingCollection.items.filter((setting) => !isRetiredStoreSlug(setting.storeSlug));
+    const fragment = encodeBasketShareFragment(shareableItems, shareableShipping);
     const url = basketShareUrl(fragment);
     const text = "Canasta de SoloWeed con cantidades y opciones de despacho.";
 
@@ -142,11 +157,11 @@ export function BasketWorkspace() {
       if (navigator.share) {
         await navigator.share({ title: "Mi canasta de SoloWeed", text, url });
         setShareStatus("Enlace de canasta compartido.");
-        trackAnalytics("canasta-compartida", { cantidad: items.length, metodo: "nativo" });
+        trackAnalytics("canasta-compartida", { cantidad: shareableItems.length, metodo: "nativo" });
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
         setShareStatus("Enlace de canasta copiado al portapapeles.");
-        trackAnalytics("canasta-compartida", { cantidad: items.length, metodo: "portapapeles" });
+        trackAnalytics("canasta-compartida", { cantidad: shareableItems.length, metodo: "portapapeles" });
       } else {
         throw new Error("clipboard-unavailable");
       }
@@ -188,12 +203,13 @@ export function BasketWorkspace() {
       }
     }
 
+    const incomingShipping = shared.payload.shipping.filter((setting) => !isRetiredStoreSlug(setting.storeSlug));
     const basketResult = basket.update(next);
     const shippingResult = mode === "replace"
-      ? shippingCollection.update(shared.payload.shipping)
+      ? shippingCollection.update(incomingShipping)
       : shippingCollection.update((current) => {
           const known = new Set(current.map((setting) => setting.storeSlug));
-          return [...current, ...shared.payload.shipping.filter((setting) => !known.has(setting.storeSlug))];
+          return [...current, ...incomingShipping.filter((setting) => !known.has(setting.storeSlug))];
         });
     if (!basketResult.ok || !shippingResult.ok) {
       setShareStatus("No se pudo importar la canasta en este navegador.");
@@ -259,7 +275,19 @@ export function BasketWorkspace() {
                 {items.map((item) => {
                   const product = productById.get(item.id);
                   const splitItem = calculation.splitPlan.find((entry) => entry.productId === item.id);
-                  return <BasketProductRow item={item} product={product} offer={splitItem?.offer ?? null} isLoading={catalog.isLoading} onRemove={() => removeItem(item.id)} onQuantityChange={(value) => updateQuantity(item.id, value)} key={item.id} />;
+                  return (
+                    <BasketProductRow
+                      hasError={Boolean(catalog.error)}
+                      isLoading={catalog.isLoading}
+                      isMissing={missingIdsSet.has(item.id)}
+                      item={item}
+                      key={item.id}
+                      offer={splitItem?.offer ?? null}
+                      onQuantityChange={(value) => updateQuantity(item.id, value)}
+                      onRemove={() => removeItem(item.id)}
+                      product={product}
+                    />
+                  );
                 })}
               </div>
             </section>
@@ -327,9 +355,72 @@ function SummaryCard({ label, value, accent = false }: { label: string; value: s
   return <div className={`rounded-2xl border p-4 ${accent ? "border-accent/40 bg-accent/10" : "border-slate-200 bg-white/85 dark:border-white/10 dark:bg-[#0c0c10]/85"}`}><p className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-white/45">{label}</p><p className={`mt-2 font-mono text-xl font-black ${accent ? "text-slate-900 dark:text-accent-text" : "text-slate-900 dark:text-white"}`}>{value}</p></div>;
 }
 
-function BasketProductRow({ item, product, offer, isLoading, onRemove, onQuantityChange }: { item: BasketItem; product?: BasketProduct; offer: BasketProduct["offers"][number] | null; isLoading: boolean; onRemove: () => void; onQuantityChange: (value: string) => void }) {
+function BasketProductRow({
+  item,
+  product,
+  offer,
+  isLoading,
+  isMissing,
+  hasError,
+  onRemove,
+  onQuantityChange,
+}: {
+  item: BasketItem;
+  product?: BasketProduct;
+  offer: BasketProduct["offers"][number] | null;
+  isLoading: boolean;
+  isMissing: boolean;
+  hasError: boolean;
+  onRemove: () => void;
+  onQuantityChange: (value: string) => void;
+}) {
   const quantity = getBasketQuantity(item);
-  return <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-white/[0.03]"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="line-clamp-2 text-sm font-black hover:text-accent-text" href={product?.href ?? item.href}>{product?.name ?? item.title}</Link><p className="mt-1 text-xs text-slate-500 dark:text-white/45">{product?.category ?? item.category}{(product?.brand ?? item.brand) ? ` · ${product?.brand ?? item.brand}` : ""}</p></div><button aria-label={`Quitar ${item.title} de la canasta`} className="shrink-0 rounded-lg border border-slate-300 px-2 py-1 text-xs font-black text-slate-500 hover:border-red-400 hover:text-red-600 dark:border-white/15 dark:text-white/45 dark:hover:text-red-300" onClick={onRemove} type="button">×</button></div><div className="mt-4 flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-white/35">Mejor oferta disponible</p>{isLoading ? <p className="mt-1 text-sm font-bold text-slate-400">Consultando…</p> : offer ? <p className="mt-1 font-mono text-lg font-black">{formatPrice(offer.price * quantity)} <span className="font-sans text-xs font-bold text-slate-500 dark:text-white/45">{formatPrice(offer.price)} c/u · en {offer.storeName}</span></p> : <p className="mt-1 text-sm font-bold text-slate-500 dark:text-white/45">Sin stock detectado</p>}</div><div className="flex items-center gap-2"><label className="text-[10px] font-black uppercase tracking-wider text-slate-400" htmlFor={`quantity-${item.id}`}>Cantidad</label><button aria-label={`Disminuir cantidad de ${item.title}`} className="grid size-8 place-items-center rounded-lg border border-slate-300 font-black dark:border-white/15" onClick={() => onQuantityChange(String(Math.max(1, quantity - 1)))} type="button">−</button><input aria-label={`Cantidad de ${item.title}`} className="h-8 w-14 rounded-lg border border-slate-300 bg-white px-2 text-center font-mono text-sm font-black dark:border-white/15 dark:bg-white/5" id={`quantity-${item.id}`} inputMode="numeric" max={MAX_BASKET_QUANTITY} min="1" onChange={(event) => onQuantityChange(event.target.value)} type="number" value={quantity} /><button aria-label={`Aumentar cantidad de ${item.title}`} className="grid size-8 place-items-center rounded-lg border border-slate-300 font-black dark:border-white/15" onClick={() => onQuantityChange(String(Math.min(MAX_BASKET_QUANTITY, quantity + 1)))} type="button">+</button></div></div>{offer ? <div className="mt-3 flex justify-end"><OutboundLink className="rounded-xl border border-slate-300 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-slate-700 hover:border-accent dark:border-white/10 dark:text-white/70" offerId={offer.id} eventData={{ origen: "canasta", producto: item.title }}>Ver tienda →</OutboundLink></div> : null}</div>;
+  const isPending = !product && isLoading;
+  const accessibleName = product?.name ?? (isPending ? "producto en consulta" : "producto no disponible");
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-white/[0.03]">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          {product ? (
+            <Link className="line-clamp-2 text-sm font-black hover:text-accent-text" href={product.href}>{product.name}</Link>
+          ) : (
+            <p className="line-clamp-2 text-sm font-black text-slate-500 dark:text-white/55">{isPending ? "Consultando producto…" : "Producto no disponible"}</p>
+          )}
+          <p className="mt-1 text-xs text-slate-500 dark:text-white/45">
+            {product
+              ? `${product.category}${product.brand ? ` · ${product.brand}` : ""}`
+              : isPending
+                ? "Verificando disponibilidad en catálogo"
+                : hasError && !isMissing
+                  ? "No se pudo verificar este producto ahora"
+                  : "Ya no está disponible en el catálogo"}
+          </p>
+        </div>
+        <button aria-label={`Quitar ${accessibleName} de la canasta`} className="shrink-0 rounded-lg border border-slate-300 px-2 py-1 text-xs font-black text-slate-500 hover:border-red-400 hover:text-red-600 dark:border-white/15 dark:text-white/45 dark:hover:text-red-300" onClick={onRemove} type="button">×</button>
+      </div>
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-white/35">Mejor oferta disponible</p>
+          {isLoading ? (
+            <p className="mt-1 text-sm font-bold text-slate-400">Consultando…</p>
+          ) : !product ? (
+            <p className="mt-1 text-sm font-bold text-slate-500 dark:text-white/45">No disponible</p>
+          ) : offer ? (
+            <p className="mt-1 font-mono text-lg font-black">{formatPrice(offer.price * quantity)} <span className="font-sans text-xs font-bold text-slate-500 dark:text-white/45">{formatPrice(offer.price)} c/u · en {offer.storeName}</span></p>
+          ) : (
+            <p className="mt-1 text-sm font-bold text-slate-500 dark:text-white/45">Sin stock detectado</p>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-[10px] font-black uppercase tracking-wider text-slate-400" htmlFor={`quantity-${item.id}`}>Cantidad</label>
+          <button aria-label={`Disminuir cantidad de ${accessibleName}`} className="grid size-8 place-items-center rounded-lg border border-slate-300 font-black dark:border-white/15" onClick={() => onQuantityChange(String(Math.max(1, quantity - 1)))} type="button">−</button>
+          <input aria-label={`Cantidad de ${accessibleName}`} className="h-8 w-14 rounded-lg border border-slate-300 bg-white px-2 text-center font-mono text-sm font-black dark:border-white/15 dark:bg-white/5" id={`quantity-${item.id}`} inputMode="numeric" max={MAX_BASKET_QUANTITY} min="1" onChange={(event) => onQuantityChange(event.target.value)} type="number" value={quantity} />
+          <button aria-label={`Aumentar cantidad de ${accessibleName}`} className="grid size-8 place-items-center rounded-lg border border-slate-300 font-black dark:border-white/15" onClick={() => onQuantityChange(String(Math.min(MAX_BASKET_QUANTITY, quantity + 1)))} type="button">+</button>
+        </div>
+      </div>
+      {product && offer ? <div className="mt-3 flex justify-end"><OutboundLink className="rounded-xl border border-slate-300 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-slate-700 hover:border-accent dark:border-white/10 dark:text-white/70" offerId={offer.id} eventData={{ origen: "canasta", producto: product.name }}>Ver tienda →</OutboundLink></div> : null}
+    </div>
+  );
 }
 
 function ShippingSettings({ stores, settings, onChange }: { stores: BasketStoreTotal[]; settings: BasketShippingPreference[]; onChange: (slug: string, field: "cost" | "threshold", value: string) => void }) {
@@ -369,9 +460,9 @@ function groupPlan(plan: BasketPlanItem[]): SplitGroupData[] {
 
 function SplitGroup({ group, productById }: { group: SplitGroupData; productById: Map<number, BasketProduct> }) {
   const total = group.items.reduce((sum, item) => sum + item.offer.price * item.quantity, 0);
-  return <article className="rounded-2xl border border-white/40 bg-white/60 p-4 dark:border-white/10 dark:bg-black/10"><div className="flex items-center justify-between gap-3"><p className="font-black">{group.storeName}</p><p className="font-mono text-lg font-black">{formatPrice(total)}</p></div><div className="mt-3 space-y-2">{group.items.map((item) => <div className="flex items-center justify-between gap-3 text-xs" key={item.productId}><Link className="min-w-0 truncate font-bold text-slate-700 hover:text-slate-950 dark:text-white/70 dark:hover:text-accent-text" href={productById.get(item.productId)?.href ?? "#"}>{productById.get(item.productId)?.name ?? "Producto"} × {item.quantity}</Link><span className="shrink-0 font-mono font-black">{formatPrice(item.offer.price * item.quantity)}</span></div>)}</div><div className="mt-4"><OutboundLink className="text-[10px] font-black uppercase tracking-wider text-slate-700 underline decoration-slate-400 underline-offset-4 hover:text-slate-950 dark:text-white/70 dark:hover:text-accent-text" offerId={group.items[0].offer.id} eventData={{ origen: "canasta", tienda: group.storeName }}>Abrir tienda →</OutboundLink></div></article>;
+  return <article className="rounded-2xl border border-white/40 bg-white/60 p-4 dark:border-white/10 dark:bg-black/10"><div className="flex items-center justify-between gap-3"><p className="font-black">{group.storeName}</p><p className="font-mono text-lg font-black">{formatPrice(total)}</p></div><div className="mt-3 space-y-2">{group.items.map((item) => { const product = productById.get(item.productId); return <div className="flex items-center justify-between gap-3 text-xs" key={item.productId}>{product ? <Link className="min-w-0 truncate font-bold text-slate-700 hover:text-slate-950 dark:text-white/70 dark:hover:text-accent-text" href={product.href}>{product.name} × {item.quantity}</Link> : <span className="min-w-0 truncate font-bold text-slate-500 dark:text-white/55">Producto no disponible × {item.quantity}</span>}<span className="shrink-0 font-mono font-black">{formatPrice(item.offer.price * item.quantity)}</span></div>; })}</div><div className="mt-4"><OutboundLink className="text-[10px] font-black uppercase tracking-wider text-slate-700 underline decoration-slate-400 underline-offset-4 hover:text-slate-950 dark:text-white/70 dark:hover:text-accent-text" offerId={group.items[0].offer.id} eventData={{ origen: "canasta", tienda: group.storeName }}>Abrir tienda →</OutboundLink></div></article>;
 }
 
 function SharedBasketPreview({ state, products, missingIds, isLoading, error, onApply, onDismiss }: { state: SharedBasketState; products: BasketProduct[]; missingIds: number[]; isLoading: boolean; error: string; onApply: (mode: "replace" | "merge") => void; onDismiss: () => void }) {
-  return <section aria-label="Vista previa de canasta compartida" className="mb-6 rounded-3xl border border-accent/40 bg-accent/10 p-5 dark:bg-accent/[0.06] sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-[11px] font-black uppercase tracking-[0.2em] text-accent-text">Enlace recibido</p><h2 className="mt-2 text-2xl font-black tracking-tight">Vista previa de canasta compartida</h2><p className="mt-2 text-sm leading-6 text-slate-700 dark:text-white/60">No cambia tu canasta local hasta que elijas una acción.</p></div><button className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-black uppercase tracking-wider dark:border-white/15" onClick={onDismiss} type="button">Salir</button></div>{state.errors.length > 0 ? <div className="mt-4 space-y-1 text-xs font-bold text-amber-700 dark:text-amber-300">{state.errors.map((errorMessage) => <p key={errorMessage}>{errorMessage}</p>)}</div> : null}{error ? <p className="mt-4 text-sm font-bold text-amber-700 dark:text-amber-300">{error}</p> : null}{isLoading ? <p className="mt-4 text-sm font-bold text-slate-500">Consultando productos del enlace…</p> : <><div className="mt-4 grid gap-2 sm:grid-cols-2">{state.payload.items.map((item) => { const product = products.find((entry) => entry.id === item.productId); return <div className="rounded-xl border border-white/50 bg-white/60 px-3 py-2 text-sm dark:border-white/10 dark:bg-black/10" key={item.productId}><span className="font-black">{product?.name ?? `Producto ${item.productId}`}</span><span className="ml-2 text-xs text-slate-500 dark:text-white/45">× {item.quantity}{product ? "" : " · no disponible"}</span></div>; })}</div>{missingIds.length > 0 ? <p className="mt-3 text-xs font-bold text-amber-700 dark:text-amber-300">{missingIds.length} producto(s) no se pudieron actualizar y no se importarán.</p> : null}<div className="mt-5 flex flex-wrap gap-2"><button className="rounded-xl bg-accent px-4 py-2.5 text-xs font-black uppercase tracking-wider text-[#070709] disabled:cursor-not-allowed disabled:opacity-40" disabled={products.length === 0} onClick={() => onApply("replace")} type="button">Reemplazar local</button><button className="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:text-white/75" disabled={products.length === 0} onClick={() => onApply("merge")} type="button">Mezclar con local</button></div></>}</section>;
+  return <section aria-label="Vista previa de canasta compartida" className="mb-6 rounded-3xl border border-accent/40 bg-accent/10 p-5 dark:bg-accent/[0.06] sm:p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-[11px] font-black uppercase tracking-[0.2em] text-accent-text">Enlace recibido</p><h2 className="mt-2 text-2xl font-black tracking-tight">Vista previa de canasta compartida</h2><p className="mt-2 text-sm leading-6 text-slate-700 dark:text-white/60">No cambia tu canasta local hasta que elijas una acción.</p></div><button className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-black uppercase tracking-wider dark:border-white/15" onClick={onDismiss} type="button">Salir</button></div>{state.errors.length > 0 ? <div className="mt-4 space-y-1 text-xs font-bold text-amber-700 dark:text-amber-300">{state.errors.map((errorMessage) => <p key={errorMessage}>{errorMessage}</p>)}</div> : null}{error ? <p className="mt-4 text-sm font-bold text-amber-700 dark:text-amber-300">{error}</p> : null}{isLoading ? <p className="mt-4 text-sm font-bold text-slate-500">Consultando productos del enlace…</p> : <><div className="mt-4 grid gap-2 sm:grid-cols-2">{state.payload.items.map((item) => { const product = products.find((entry) => entry.id === item.productId); return <div className="rounded-xl border border-white/50 bg-white/60 px-3 py-2 text-sm dark:border-white/10 dark:bg-black/10" key={item.productId}><span className={product ? "font-black" : "font-black text-slate-500 dark:text-white/55"}>{product?.name ?? "Producto no disponible"}</span><span className="ml-2 text-xs text-slate-500 dark:text-white/45">× {item.quantity}</span></div>; })}</div>{missingIds.length > 0 ? <p className="mt-3 text-xs font-bold text-amber-700 dark:text-amber-300">{missingIds.length} producto(s) no se pudieron actualizar y no se importarán.</p> : null}<div className="mt-5 flex flex-wrap gap-2"><button className="rounded-xl bg-accent px-4 py-2.5 text-xs font-black uppercase tracking-wider text-[#070709] disabled:cursor-not-allowed disabled:opacity-40" disabled={products.length === 0} onClick={() => onApply("replace")} type="button">Reemplazar local</button><button className="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:text-white/75" disabled={products.length === 0} onClick={() => onApply("merge")} type="button">Mezclar con local</button></div></>}</section>;
 }

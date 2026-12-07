@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { type BasketProduct } from "@/lib/basket";
 import { parseCatalogProductIds } from "@/lib/catalog-lookup";
 import { productPath } from "@/lib/site";
+import {
+  VISIBLE_OFFER_WHERE,
+  resolveVisibleProductImageUrls,
+  sanitizePublicImageUrl,
+} from "@/lib/store-visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +23,7 @@ export async function GET(request: Request) {
         id: { in: ids },
         brandKey: { not: null },
         modelSlug: { not: null },
-        offers: { some: { store: { enabled: true } } },
+        offers: { some: VISIBLE_OFFER_WHERE },
       },
       select: {
         id: true,
@@ -29,11 +34,12 @@ export async function GET(request: Request) {
         brandKey: true,
         modelSlug: true,
         offers: {
-          where: { store: { enabled: true }, price: { gt: 0 } },
+          where: { ...VISIBLE_OFFER_WHERE, price: { gt: 0 } },
           select: {
             id: true,
             productId: true,
             storeId: true,
+            imageUrl: true,
             price: true,
             inStock: true,
             lastSeenAt: true,
@@ -45,13 +51,29 @@ export async function GET(request: Request) {
       },
     });
 
+    const visibleOfferImagesByProductId = new Map<number, Set<string>>();
+    for (const product of products) {
+      const images = new Set<string>();
+      for (const offer of product.offers) {
+        const safe = sanitizePublicImageUrl(offer.imageUrl);
+        if (safe) images.add(safe.trim());
+      }
+      visibleOfferImagesByProductId.set(product.id, images);
+    }
+    const safeProductImages = await resolveVisibleProductImageUrls(products, {
+      visibleOfferImagesByProductId,
+    });
+
     const result: BasketProduct[] = products.map((product) => ({
       id: product.id,
       name: product.name,
       href: productPath(product.brandKey!, product.modelSlug!),
       category: product.category,
       brand: product.brand,
-      imageUrl: product.imageUrl,
+      imageUrl:
+        safeProductImages.get(product.id) ??
+        product.offers.map((offer) => sanitizePublicImageUrl(offer.imageUrl)).find(Boolean) ??
+        null,
       offers: product.offers.map((offer) => ({
         id: offer.id,
         productId: offer.productId ?? product.id,

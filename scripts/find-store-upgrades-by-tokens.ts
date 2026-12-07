@@ -67,7 +67,7 @@
 // Es DIAGNOSTICO: nunca escribe en la BD.
 //
 // Uso:
-//   $env:TOKENS_STORE="friendlygrow"; npx tsx scripts/find-store-upgrades-by-tokens.ts
+//   $env:TOKENS_STORE="kushbreak"; npx tsx scripts/find-store-upgrades-by-tokens.ts
 //   $env:TOKENS_MIN_SCORE="0.20"; $env:TOKENS_SAME_BRAND="1"; ...
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -76,7 +76,7 @@ import path from "node:path";
 import { prisma } from "../src/lib/prisma";
 import { classifyProduct } from "./scrape";
 
-const STORE = (process.env.TOKENS_STORE ?? "friendlygrow").trim();
+const STORE = (process.env.TOKENS_STORE ?? "kushbreak").trim();
 const MIN_SCORE = Number(process.env.TOKENS_MIN_SCORE ?? 0.16);
 const TOP_N = Number(process.env.TOKENS_TOP ?? 3);
 // "1" = solo pares donde ambos lados comparten brandKey (subconjunto de alta

@@ -11,6 +11,15 @@ import type { Store } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { PRODUCT_ALIASES, productSlugKey } from "@/lib/product-aliases";
 import { isPublicCatalogCategory } from "@/lib/catalog-landing";
+import {
+  RETIRED_STORE_SLUGS,
+  VISIBLE_OFFER_WHERE,
+  VISIBLE_STORE_WHERE,
+  filterVisibleStoreSlugs,
+  resolveVisibleProductImageUrls,
+  sanitizePublicImageUrl,
+  visibleStoreSql,
+} from "@/lib/store-visibility";
 
 // Solo las columnas que el catálogo realmente consume: mantener este tipo
 // angosto es lo que permite excluir columnas pesadas (description) de las
@@ -99,7 +108,8 @@ export async function getCatalogData(
     const queryWhere = buildSearchWhere(normalizedQuery);
     const page = options?.page ?? 1;
 
-    const normalizedStoreFilter = options?.storeFilter?.length ? options.storeFilter.slice().sort().join(",") : "";
+    const effectiveStoreFilter = filterVisibleStoreSlugs(options?.storeFilter);
+    const normalizedStoreFilter = effectiveStoreFilter.length ? effectiveStoreFilter.slice().sort().join(",") : "";
     const normalizedMinPrice = options?.minPrice !== undefined && !Number.isNaN(options.minPrice) ? options.minPrice : "";
     const normalizedMaxPrice = options?.maxPrice !== undefined && !Number.isNaN(options.maxPrice) ? options.maxPrice : "";
     const normalizedSort = options?.sort ?? "";
@@ -108,7 +118,7 @@ export async function getCatalogData(
     // la caché. Así una nueva tienda invalida las etiquetas 5/6 antes de que
     // expire el TTL de los productos ya agrupados.
     const [activeStoreCount, productAliasLinks] = await Promise.all([
-      prisma.store.count({ where: { enabled: true } }),
+      prisma.store.count({ where: VISIBLE_STORE_WHERE }),
       getCatalogProductAliasLinks(),
     ]);
 
@@ -133,7 +143,7 @@ export async function getCatalogData(
     const categoryFilterSql = selectedCategory ? Prisma.sql`AND "Offer"."category" = ${selectedCategory}` : Prisma.empty;
 
     const [stores, offersRaw, { categories, brands: brandsGlobal, brandsByCategory }] = await Promise.all([
-      prisma.store.findMany({ where: { enabled: true }, orderBy: { name: "asc" } }),
+      prisma.store.findMany({ where: VISIBLE_STORE_WHERE, orderBy: { name: "asc" } }),
       prisma.$queryRaw(Prisma.sql`
          -- Solo las columnas que consume el catálogo: excluir description (texto
          -- largo) reduce el I/O de cada render.
@@ -143,8 +153,8 @@ export async function getCatalogData(
                "Offer"."price", "Offer"."originalPrice", "Offer"."inStock",
                "Offer"."lastSeenAt"
         FROM "Offer"
-        LEFT JOIN "Store" ON "Offer"."storeId" = "Store"."id"
-         WHERE "Store"."enabled" = true ${categoryFilterSql}
+        INNER JOIN "Store" ON "Offer"."storeId" = "Store"."id"
+         WHERE ${visibleStoreSql("Store")} ${categoryFilterSql}
          ORDER BY "Offer"."inStock" DESC, "Offer"."price" ASC, "Offer"."updatedAt" DESC
        `),
       getComparableFiltersCounts(normalizedQuery, queryWhere),
@@ -178,7 +188,7 @@ export async function getCatalogData(
         brand: row.brand as string | null,
         brandKey: row.brandKey as string | null,
         category: row.category as string,
-        imageUrl: row.imageUrl as string | null,
+        imageUrl: sanitizePublicImageUrl(row.imageUrl as string | null),
         price: row.price as number,
         originalPrice: row.originalPrice as number | null,
         inStock: Boolean(row.inStock),
@@ -215,6 +225,15 @@ export async function getCatalogData(
     const filteredOffers = expandedOffers;
 
     // Batch-fetch products for offers that have productId (workaround for Prisma SQLite bulk include issue)
+    const visibleOfferImagesByProductId = new Map<number, Set<string>>();
+    for (const offer of filteredOffers) {
+      if (!offer.productId || !offer.imageUrl) continue;
+      const trimmed = offer.imageUrl.trim();
+      if (!trimmed) continue;
+      const images = visibleOfferImagesByProductId.get(offer.productId) ?? new Set<string>();
+      images.add(trimmed);
+      visibleOfferImagesByProductId.set(offer.productId, images);
+    }
     const productIds = [...new Set(filteredOffers.map((o) => o.productId).filter(Boolean))] as number[];
     const productMap = new Map<number, CatalogOffer["product"]>();
     if (productIds.length > 0) {
@@ -222,7 +241,13 @@ export async function getCatalogData(
         where: { id: { in: productIds } },
         select: { brandKey: true, category: true, id: true, imageUrl: true, modelSlug: true, name: true },
       });
-      for (const p of products) productMap.set(p.id, p);
+      const safeProductImages = await resolveVisibleProductImageUrls(products, {
+        visibleOfferImagesByProductId,
+        visibleImagesComplete: !selectedCategory,
+      });
+      for (const p of products) {
+        productMap.set(p.id, { ...p, imageUrl: safeProductImages.get(p.id) ?? null });
+      }
     }
     const offers = filteredOffers.map((o): CatalogOffer => ({
       ...o,
@@ -232,7 +257,7 @@ export async function getCatalogData(
     const totalStores = stores.length;
     let catalogItems = buildCatalogItems(offers)
       .filter(hasCatalogVisibility)
-      .filter((item) => catalogItemMatchesStoreFilter(item.stores, options?.storeFilter))
+      .filter((item) => catalogItemMatchesStoreFilter(item.stores, effectiveStoreFilter))
       .filter((item) => !options?.brandFilter || item.brandKey === options.brandFilter)
       .map((item) => ({ ...item, totalStores }));
 
@@ -376,7 +401,7 @@ const getProductCoverage = safeCache(
       SELECT "Offer"."productId", "Offer"."storeId"
       FROM "Offer"
       INNER JOIN "Store" ON "Offer"."storeId" = "Store"."id"
-      WHERE "Offer"."productId" IS NOT NULL AND "Store"."enabled" = true
+      WHERE "Offer"."productId" IS NOT NULL AND ${visibleStoreSql("Store")}
     `;
     const storesByProduct = new Map<number, Set<number>>();
     for (const row of covRows) {
@@ -388,7 +413,7 @@ const getProductCoverage = safeCache(
     }
     return buildCatalogCoverage([...storesByProduct.values()].map((stores) => stores.size), totalStores);
   },
-  ["home-product-coverage"],
+  ["home-product-coverage", ...RETIRED_STORE_SLUGS],
   { revalidate: 300 },
 );
 
@@ -474,7 +499,7 @@ const getComparableFiltersCounts = safeCache(
   const canonicalProductId = (productId: number | null) =>
     productId ? canonicalByAliasId.get(productId) ?? productId : null;
   const baseOffers = await prisma.offer.findMany({
-    where: { AND: [where, { store: { enabled: true } }] },
+    where: { AND: [where, VISIBLE_OFFER_WHERE] },
     select: {
       id: true,
       storeId: true,
@@ -566,7 +591,7 @@ const getComparableFiltersCounts = safeCache(
 
   return { categories: categoryCounts, brands: brandCounts, brandsByCategory };
   },
-  ["home-filter-counts"],
+  ["home-filter-counts", ...RETIRED_STORE_SLUGS],
   { revalidate: 300 },
 );
 
@@ -669,7 +694,11 @@ function buildCatalogItem(offers: CatalogOffer[]): CatalogItem {
     brandKey: getCatalogBrandKey(offers),
     category: representative.category,
     id: representative.id,
-    imageUrl: representative.imageUrl ?? productOffer.product?.imageUrl ?? offers.find((offer) => offer.imageUrl)?.imageUrl ?? null,
+    imageUrl:
+      sanitizePublicImageUrl(representative.imageUrl) ??
+      sanitizePublicImageUrl(productOffer.product?.imageUrl) ??
+      offers.map((offer) => sanitizePublicImageUrl(offer.imageUrl)).find(Boolean) ??
+      null,
     inStock: offers.some((offer) => offer.inStock),
     lastSeenAt,
     maxPrice: prices.length > 0 ? Math.max(...prices) : 0,

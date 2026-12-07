@@ -9,7 +9,7 @@ import { join } from "node:path";
 // Aplicar solo via script revisado estilo apply-orphan-pairs-r*.ts.
 //
 // Uso: $env:PAIR_MIN_SIM="0.45"; $env:PAIR_MAX_SIM="0.55"; npx tsx scripts/diagnose-orphan-pairs.ts
-//      $env:PAIR_STORE="friendlygrow"; $env:PAIR_REQUIRE_CATEGORY="0"; npx tsx scripts/diagnose-orphan-pairs.ts
+//      $env:PAIR_STORE="kushbreak"; $env:PAIR_REQUIRE_CATEGORY="0"; npx tsx scripts/diagnose-orphan-pairs.ts
 
 const MIN_SIM = Number(process.env.PAIR_MIN_SIM ?? 0.45);
 const MAX_SIM = Number(process.env.PAIR_MAX_SIM ?? 0.55);

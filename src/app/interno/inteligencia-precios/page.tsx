@@ -3,6 +3,7 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { VISIBLE_STORE_WHERE } from "@/lib/store-visibility";
 import { formatPrice, formatShortDate } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
 import { LogoutButton } from "../logout-button";
@@ -27,7 +28,7 @@ async function generateShareToken(formData: FormData) {
   const storeId = Number(formData.get("storeId"));
   if (!Number.isInteger(storeId)) return;
 
-  const store = await prisma.store.findFirst({ where: { id: storeId, enabled: true }, select: { id: true } });
+  const store = await prisma.store.findFirst({ where: { id: storeId, ...VISIBLE_STORE_WHERE }, select: { id: true } });
   if (!store) return;
 
   await prisma.store.update({
@@ -58,7 +59,7 @@ type InteligenciaPreciosPageProps = {
 export default async function InteligenciaPreciosPage({ searchParams }: InteligenciaPreciosPageProps) {
   await requireAdmin();
 
-  const stores = await prisma.store.findMany({ where: { enabled: true }, orderBy: { name: "asc" } });
+  const stores = await prisma.store.findMany({ where: VISIBLE_STORE_WHERE, orderBy: { name: "asc" } });
   const params = (await searchParams) ?? {};
   const selectedStore = stores.find((s) => s.slug === params.store) ?? stores[0];
 

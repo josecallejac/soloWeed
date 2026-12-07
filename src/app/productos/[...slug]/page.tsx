@@ -37,8 +37,16 @@ import { getCatalogFreshnessLabel, getCatalogFreshnessState } from "@/lib/catalo
 import {
   getProductAliases,
   isProductAlias,
+  productSlugKey,
   resolveProductSlug,
 } from "@/lib/product-aliases";
+import {
+  VISIBLE_OFFER_WHERE,
+  VISIBLE_STORE_WHERE,
+  resolveVisibleProductImageUrls,
+  sanitizePublicImageUrl,
+  visibleStoreSql,
+} from "@/lib/store-visibility";
 
 // Carga diferida: recharts es pesado y el chart muchas veces ni se muestra;
 // así queda en un chunk aparte en vez del bundle de cada página de producto.
@@ -60,13 +68,50 @@ export async function generateStaticParams() {
 
   try {
     const products = await prisma.product.findMany({
-      where: { offers: { some: {} } },
+      where: { offers: { some: VISIBLE_OFFER_WHERE } },
       select: { brandKey: true, modelSlug: true },
     });
-    return products
-      .filter((product) => product.brandKey && product.modelSlug)
-      .filter((product) => !isProductAlias(product.brandKey!, product.modelSlug!))
-      .map((product) => ({ slug: [product.brandKey!, ...product.modelSlug!.split("/")] }));
+    const canonicalEntries = new Map<string, { brandKey: string; modelSlug: string }>();
+    const pendingCanonicals = new Map<string, { brandKey: string; modelSlug: string }>();
+
+    for (const product of products) {
+      if (!product.brandKey || !product.modelSlug) continue;
+      if (!isProductAlias(product.brandKey, product.modelSlug)) {
+        canonicalEntries.set(productSlugKey(product.brandKey, product.modelSlug), {
+          brandKey: product.brandKey,
+          modelSlug: product.modelSlug,
+        });
+      } else {
+        const canonical = resolveProductSlug(product.brandKey, product.modelSlug);
+        const key = productSlugKey(canonical.brandKey, canonical.modelSlug);
+        if (!canonicalEntries.has(key)) {
+          pendingCanonicals.set(key, canonical);
+        }
+      }
+    }
+
+    if (pendingCanonicals.size > 0) {
+      const existingCanonicals = await prisma.product.findMany({
+        where: {
+          OR: [...pendingCanonicals.values()].map((entry) => ({
+            brandKey: entry.brandKey,
+            modelSlug: entry.modelSlug,
+          })),
+        },
+        select: { brandKey: true, modelSlug: true },
+      });
+      for (const entry of existingCanonicals) {
+        if (!entry.brandKey || !entry.modelSlug) continue;
+        canonicalEntries.set(productSlugKey(entry.brandKey, entry.modelSlug), {
+          brandKey: entry.brandKey,
+          modelSlug: entry.modelSlug,
+        });
+      }
+    }
+
+    return [...canonicalEntries.values()].map((product) => ({
+      slug: [product.brandKey, ...product.modelSlug.split("/")],
+    }));
   } catch (error) {
     // El build y CI no deben depender de PostgreSQL. Con la base disponible
     // (producción) se mantienen las fichas pre-renderizadas; sin ella Next las
@@ -83,6 +128,7 @@ const findProductBySlug = cache(async (brandKey: string, modelSlug: string) => {
     where: { brandKey: canonical.brandKey, modelSlug: canonical.modelSlug },
     include: {
       offers: {
+        where: VISIBLE_OFFER_WHERE,
         include: {
           store: true,
           product: true,
@@ -101,41 +147,83 @@ const findProductBySlug = cache(async (brandKey: string, modelSlug: string) => {
   }
 
   const aliases = getProductAliases(canonical.brandKey, canonical.modelSlug);
-  if (aliases.length === 0) {
-    return product;
-  }
-
-  const aliasProducts = await prisma.product.findMany({
-    where: {
-      OR: aliases.map((alias) => ({ brandKey: alias.brandKey, modelSlug: alias.modelSlug })),
-    },
-    include: {
-      offers: {
-        include: {
-          store: true,
-          product: true,
-          histories: {
-            orderBy: { recordedAt: "desc" },
-            take: 4,
+  const aliasProducts =
+    aliases.length > 0
+      ? await prisma.product.findMany({
+          where: {
+            OR: aliases.map((alias) => ({ brandKey: alias.brandKey, modelSlug: alias.modelSlug })),
           },
-        },
-        orderBy: [{ inStock: "desc" }, { price: "asc" }, { lastSeenAt: "desc" }],
-      },
-    },
-  });
+          include: {
+            offers: {
+              where: VISIBLE_OFFER_WHERE,
+              include: {
+                store: true,
+                product: true,
+                histories: {
+                  orderBy: { recordedAt: "desc" },
+                  take: 4,
+                },
+              },
+              orderBy: [{ inStock: "desc" }, { price: "asc" }, { lastSeenAt: "desc" }],
+            },
+          },
+        })
+      : [];
 
   const aliasOfferIds = new Set(product.offers.map((offer) => offer.id));
   const aliasOffers = aliasProducts
     .flatMap((aliasProduct) => aliasProduct.offers)
     .filter((offer) => !aliasOfferIds.has(offer.id));
 
-  if (aliasOffers.length === 0) {
-    return product;
+  const combinedOffers =
+    aliasOffers.length > 0
+      ? [...product.offers, ...aliasOffers].sort(compareMatchedOffers)
+      : product.offers;
+
+  if (combinedOffers.length === 0) {
+    return null;
   }
+
+  const visibleOfferImagesByProductId = new Map<number, Set<string>>();
+  const canonicalOfferImages = new Set<string>();
+  for (const offer of product.offers) {
+    const safeUrl = sanitizePublicImageUrl(offer.imageUrl);
+    if (!safeUrl) continue;
+    canonicalOfferImages.add(safeUrl.trim());
+  }
+  visibleOfferImagesByProductId.set(product.id, canonicalOfferImages);
+  for (const aliasProduct of aliasProducts) {
+    const images = new Set<string>();
+    for (const offer of aliasProduct.offers) {
+      const safeUrl = sanitizePublicImageUrl(offer.imageUrl);
+      if (!safeUrl) continue;
+      images.add(safeUrl.trim());
+    }
+    visibleOfferImagesByProductId.set(aliasProduct.id, images);
+  }
+
+  const safeProductImages = await resolveVisibleProductImageUrls(
+    [product, ...aliasProducts],
+    { visibleOfferImagesByProductId, visibleImagesComplete: true },
+  );
+
+  const sanitizedOffers = combinedOffers.map((offer) => ({
+    ...offer,
+    imageUrl: sanitizePublicImageUrl(offer.imageUrl),
+    product: offer.product
+      ? {
+          ...offer.product,
+          imageUrl: safeProductImages.has(offer.product.id)
+            ? (safeProductImages.get(offer.product.id) ?? null)
+            : sanitizePublicImageUrl(offer.product.imageUrl),
+        }
+      : null,
+  }));
 
   return {
     ...product,
-    offers: [...product.offers, ...aliasOffers].sort(compareMatchedOffers),
+    imageUrl: safeProductImages.get(product.id) ?? null,
+    offers: sanitizedOffers,
   };
 });
 
@@ -211,15 +299,21 @@ export default async function ProductDetail(props: ProductDetailProps) {
   const searchParams = await props.searchParams;
 
   // URLs legacy de un solo segmento (/productos/<slug>): si el segmento coincide
-  // con un modelSlug curado, se redirige 308 a la URL canonica estable
-  // /productos/<brandKey>/<modelSlug> en vez de responder 404.
+  // con un modelSlug curado con ofertas visibles, se redirige 308 a la URL
+  // canonica estable /productos/<brandKey>/<modelSlug> en vez de responder 404.
   if (slug.length === 1) {
-    const legacy = await prisma.product.findFirst({
+    const legacyCandidates = await prisma.product.findMany({
       where: { modelSlug: slug[0], brandKey: { not: null } },
       select: { brandKey: true, modelSlug: true },
+      orderBy: { id: "asc" },
     });
-    if (legacy?.brandKey && legacy.modelSlug) {
-      permanentRedirect(productPath(legacy.brandKey, legacy.modelSlug));
+    for (const candidate of legacyCandidates) {
+      if (!candidate.brandKey || !candidate.modelSlug) continue;
+      const visible = await findProductBySlug(candidate.brandKey, candidate.modelSlug);
+      if (visible) {
+        const canonical = resolveProductSlug(candidate.brandKey, candidate.modelSlug);
+        permanentRedirect(productPath(canonical.brandKey, canonical.modelSlug));
+      }
     }
     notFound();
   }
@@ -227,6 +321,10 @@ export default async function ProductDetail(props: ProductDetailProps) {
   const [requestedBrandKey, ...requestedModelParts] = slug;
   const requestedModelSlug = requestedModelParts.join("/");
   if (isProductAlias(requestedBrandKey, requestedModelSlug)) {
+    const visible = await findProductBySlug(requestedBrandKey, requestedModelSlug);
+    if (!visible) {
+      notFound();
+    }
     const canonical = resolveProductSlug(requestedBrandKey, requestedModelSlug);
     permanentRedirect(productPath(canonical.brandKey, canonical.modelSlug));
   }
@@ -614,7 +712,7 @@ async function getProductData(slug: string[]) {
   }
 
   const stores = await prisma.store.findMany({
-    where: { enabled: true },
+    where: VISIBLE_STORE_WHERE,
     orderBy: { name: "asc" },
   });
 
@@ -628,18 +726,32 @@ async function getProductData(slug: string[]) {
 }
 
 async function getRelatedProducts(category: string, excludeId: number) {
-  const result = await prisma.$queryRaw<Array<{ id: number; name: string; brandKey: string; modelSlug: string; imageUrl: string | null; storeCount: number; minPrice: number; maxPrice: number }>>`
+  const result = await prisma.$queryRaw<
+    Array<{
+      id: number;
+      name: string;
+      brandKey: string;
+      modelSlug: string;
+      productImageUrl: string | null;
+      offerImageUrls: string[] | null;
+      storeCount: number | bigint;
+      minPrice: number | null;
+      maxPrice: number | null;
+    }>
+  >`
     SELECT 
       p."id", 
       p."name", 
       p."brandKey", 
       p."modelSlug", 
-      COALESCE(p."imageUrl", MAX(o."imageUrl")) as "imageUrl", 
+      p."imageUrl" as "productImageUrl",
+      ARRAY_AGG(DISTINCT o."imageUrl") FILTER (WHERE o."imageUrl" IS NOT NULL) as "offerImageUrls",
       COUNT(DISTINCT o."storeId") as "storeCount",
       MIN(CASE WHEN o."inStock" AND o."price" > 0 THEN o."price" ELSE NULL END) as "minPrice",
       MAX(CASE WHEN o."inStock" AND o."price" > 0 THEN o."price" ELSE NULL END) as "maxPrice"
     FROM "Product" p
-    LEFT JOIN "Offer" o ON o."productId" = p."id"
+    INNER JOIN "Offer" o ON o."productId" = p."id"
+    INNER JOIN "Store" s ON s."id" = o."storeId" AND ${visibleStoreSql("s")}
     WHERE p."category" = ${category}
       AND p."id" != ${excludeId}
       AND p."brandKey" IS NOT NULL
@@ -650,18 +762,34 @@ async function getRelatedProducts(category: string, excludeId: number) {
     LIMIT 10
   `;
 
-  return result
-    .filter((row) => !isProductAlias(row.brandKey, row.modelSlug))
-    .map(row => ({
+  const filtered = result.filter((row) => !isProductAlias(row.brandKey, row.modelSlug));
+  const visibleOfferImagesByProductId = new Map<number, Set<string>>();
+  for (const row of filtered) {
+    const images = new Set<string>();
+    for (const url of row.offerImageUrls ?? []) {
+      const safe = sanitizePublicImageUrl(url);
+      if (safe) images.add(safe.trim());
+    }
+    visibleOfferImagesByProductId.set(row.id, images);
+  }
+  const safeProductImages = await resolveVisibleProductImageUrls(
+    filtered.map((row) => ({ id: row.id, imageUrl: row.productImageUrl })),
+    { visibleOfferImagesByProductId, visibleImagesComplete: true },
+  );
+
+  return filtered.map((row) => {
+    const fallbackOfferImage = (row.offerImageUrls ?? []).map(sanitizePublicImageUrl).find(Boolean) ?? null;
+    return {
       brandKey: row.brandKey,
       id: row.id,
-      imageUrl: row.imageUrl,
+      imageUrl: safeProductImages.get(row.id) ?? fallbackOfferImage,
       maxPrice: Number(row.maxPrice) || 0,
       minPrice: Number(row.minPrice) || 0,
       modelSlug: row.modelSlug,
       name: row.name,
       storeCount: Number(row.storeCount),
-    }));
+    };
+  });
 }
 
 function getExpandedMatchedOffers(seedOffers: OfferOption[], candidateOffers: OfferOption[], productId: number) {

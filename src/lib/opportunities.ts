@@ -1,6 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { productPath } from "@/lib/site";
+import {
+  VISIBLE_STORE_WHERE,
+  isRetiredStoreSlug,
+  resolveVisibleProductImageUrls,
+  sanitizePublicImageUrl,
+} from "@/lib/store-visibility";
 
 const HISTORY_WINDOW_DAYS = 90;
 const CURRENT_WINDOW_DAYS = 14;
@@ -10,6 +16,7 @@ const opportunityOfferSelect = Prisma.validator<Prisma.OfferDefaultArgs>()({
   select: {
     id: true,
     productId: true,
+    imageUrl: true,
     price: true,
     originalPrice: true,
     inStock: true,
@@ -114,7 +121,7 @@ export async function getOpportunityData(now = new Date()): Promise<OpportunityD
         productId: { not: null },
         price: { gt: 0 },
         lastSeenAt: { gte: currentSince },
-        store: { enabled: true },
+        store: VISIBLE_STORE_WHERE,
         histories: { some: { recordedAt: { gte: historySince } } },
       },
       orderBy: [{ lastSeenAt: "desc" }, { price: "asc" }],
@@ -122,10 +129,36 @@ export async function getOpportunityData(now = new Date()): Promise<OpportunityD
       ...opportunityOfferSelect,
     });
 
+    const visibleOfferImagesByProductId = new Map<number, Set<string>>();
+    const uniqueProducts = new Map<number, { id: number; imageUrl: string | null }>();
+    for (const offer of offers) {
+      if (offer.product) {
+        uniqueProducts.set(offer.product.id, { id: offer.product.id, imageUrl: offer.product.imageUrl });
+      }
+      if (offer.productId && offer.imageUrl) {
+        const safe = sanitizePublicImageUrl(offer.imageUrl);
+        if (safe) {
+          const images = visibleOfferImagesByProductId.get(offer.productId) ?? new Set<string>();
+          images.add(safe.trim());
+          visibleOfferImagesByProductId.set(offer.productId, images);
+        }
+      }
+    }
+    const safeProductImages = await resolveVisibleProductImageUrls([...uniqueProducts.values()], {
+      visibleOfferImagesByProductId,
+    });
+    const sanitizedOffers = offers.map((offer) => ({
+      ...offer,
+      imageUrl: sanitizePublicImageUrl(offer.imageUrl),
+      product: offer.product
+        ? { ...offer.product, imageUrl: safeProductImages.get(offer.product.id) ?? null }
+        : null,
+    }));
+
     return {
       dbReady: true,
       generatedAt: now,
-      ...buildOpportunityData(offers, now),
+      ...buildOpportunityData(sanitizedOffers, now),
     };
   } catch (error) {
     console.error("getOpportunityData failed:", error);
@@ -143,7 +176,7 @@ export async function getOpportunityData(now = new Date()): Promise<OpportunityD
 export function buildOpportunityData(offers: OpportunityOffer[], now = new Date()) {
   const comparableOffers = offers.filter(
     (offer): offer is OpportunityOffer & { product: NonNullable<OpportunityOffer["product"]> } =>
-      Boolean(offer.product?.brandKey && offer.product.modelSlug),
+      Boolean(offer.product?.brandKey && offer.product.modelSlug && !isRetiredStoreSlug(offer.store.slug)),
   );
 
   const priceDrops = comparableOffers
@@ -172,7 +205,7 @@ export function buildOpportunityData(offers: OpportunityOffer[], now = new Date(
         productHref: productPath(offer.product!.brandKey!, offer.product!.modelSlug!),
         brand: offer.product!.brand,
         category: offer.product!.category,
-        imageUrl: offer.product!.imageUrl,
+        imageUrl: sanitizePublicImageUrl(offer.product!.imageUrl) ?? sanitizePublicImageUrl(offer.imageUrl),
         storeName: offer.store.name,
         storeSlug: offer.store.slug,
         previousPrice: previous.price,
@@ -199,7 +232,7 @@ export function buildOpportunityData(offers: OpportunityOffer[], now = new Date(
         productHref: productPath(offer.product!.brandKey!, offer.product!.modelSlug!),
         brand: offer.product!.brand,
         category: offer.product!.category,
-        imageUrl: offer.product!.imageUrl,
+        imageUrl: sanitizePublicImageUrl(offer.product!.imageUrl) ?? sanitizePublicImageUrl(offer.imageUrl),
         storeName: offer.store.name,
         storeSlug: offer.store.slug,
         price: offer.price,
@@ -241,7 +274,10 @@ export function buildOpportunityData(offers: OpportunityOffer[], now = new Date(
         productHref: productPath(product.brandKey!, product.modelSlug!),
         brand: product.brand,
         category: product.category,
-        imageUrl: product.imageUrl,
+        imageUrl:
+          sanitizePublicImageUrl(product.imageUrl) ??
+          stores.map((offer) => sanitizePublicImageUrl(offer.imageUrl)).find(Boolean) ??
+          null,
         storeCount: stores.length,
         minPrice: cheapest.price,
         maxPrice: mostExpensive.price,
@@ -265,7 +301,10 @@ export function buildOpportunityData(offers: OpportunityOffer[], now = new Date(
         productHref: productPath(product.brandKey!, product.modelSlug!),
         brand: product.brand,
         category: product.category,
-        imageUrl: product.imageUrl,
+        imageUrl:
+          sanitizePublicImageUrl(product.imageUrl) ??
+          productOffers.map((offer) => sanitizePublicImageUrl(offer.imageUrl)).find(Boolean) ??
+          null,
         storeCount: new Set(productOffers.map((offer) => offer.store.id)).size,
         updatedAt: product.updatedAt,
       } satisfies NewComparisonOpportunity;

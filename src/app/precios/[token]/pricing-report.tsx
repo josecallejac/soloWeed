@@ -63,7 +63,6 @@ export function PricingReport({ storeName, data, gap }: PricingReportProps) {
 
         <header className="relative mt-4 overflow-hidden rounded-[2rem] bg-[#17150f] px-5 py-8 text-[#fffced] shadow-[8px_8px_0_#f2c94c] sm:px-8 sm:py-10 lg:px-12 lg:py-14">
           <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full border-[42px] border-[#c8ff52]/10" />
-          <div className="absolute bottom-0 right-8 hidden text-[10rem] font-black leading-none text-white/[0.04] lg:block">FG</div>
           <div className="relative max-w-4xl">
             <p className="text-xs font-black uppercase tracking-[0.24em] text-[#f2c94c]">Diagnóstico competitivo para {storeName}</p>
             <h1 className="mt-4 text-[2.35rem] font-black leading-[0.98] tracking-[-0.055em] sm:text-6xl lg:text-7xl">

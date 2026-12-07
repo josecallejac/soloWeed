@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { DEFAULT_CATALOG_FRESHNESS_HOURS } from "./catalog-freshness";
+import { VISIBLE_STORE_WHERE } from "./store-visibility";
 
 type DatabaseProbe = () => Promise<unknown>;
 type FreshnessProbe = (cutoff: Date) => Promise<CatalogFreshness>;
@@ -68,7 +69,7 @@ export async function getHealthStatus(
 
 export async function getCatalogFreshness(cutoff: Date): Promise<CatalogFreshness> {
   const stores = await prisma.store.findMany({
-    where: { enabled: true },
+    where: VISIBLE_STORE_WHERE,
     orderBy: { name: "asc" },
     select: {
       name: true,

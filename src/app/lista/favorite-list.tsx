@@ -42,6 +42,30 @@ export function FavoriteList() {
     };
   }, []);
 
+  const favoriteIds = useMemo(() => favorites.map((favorite) => favorite.id), [favorites]);
+  const localCatalog = useCatalogProducts(favoriteIds);
+  const localProductsById = useMemo(
+    () => new Map(localCatalog.products.map((product) => [product.id, product])),
+    [localCatalog.products],
+  );
+  const localMissingIdSet = useMemo(() => new Set(localCatalog.missingIds), [localCatalog.missingIds]);
+  const hasVerifiedLocalCatalog = useMemo(
+    () =>
+      favoriteIds.length > 0 &&
+      !localCatalog.isLoading &&
+      !localCatalog.error &&
+      favoriteIds.every((id) => localProductsById.has(id) || localMissingIdSet.has(id)),
+    [favoriteIds, localCatalog.error, localCatalog.isLoading, localMissingIdSet, localProductsById],
+  );
+  const visibleFavorites = useMemo(() => {
+    return favorites.flatMap((favorite) => {
+      const liveProduct = localProductsById.get(favorite.id);
+      if (!liveProduct) return [];
+      return [{ ...favoriteItemFromProduct(liveProduct), savedAt: favorite.savedAt }];
+    });
+  }, [favorites, localProductsById]);
+  const unavailableCount = hasVerifiedLocalCatalog ? favorites.length - visibleFavorites.length : 0;
+
   const sharedIds = useMemo(() => shared?.payload.productIds ?? [], [shared]);
   const sharedCatalog = useCatalogProducts(sharedIds);
   const sharedProductsById = useMemo(
@@ -58,23 +82,23 @@ export function FavoriteList() {
   }
 
   async function shareList() {
-    if (favorites.length === 0) return;
-    const url = favoriteShareUrl(encodeFavoriteShareFragment(favorites));
+    if (visibleFavorites.length === 0) return;
+    const url = favoriteShareUrl(encodeFavoriteShareFragment(visibleFavorites));
     const message = [
       "Mi lista de SoloWeed",
       "",
-      ...favorites.map((favorite) => `• ${favorite.title} — ${favorite.href}`),
+      ...visibleFavorites.map((favorite) => `• ${favorite.title} — ${favorite.href}`),
     ].join("\n");
 
     try {
       if (navigator.share) {
         await navigator.share({ title: "Mi lista de SoloWeed", text: message, url });
         setStatus("Enlace de lista compartido.");
-        trackAnalytics("lista-compartida", { cantidad: favorites.length, metodo: "nativo" });
+        trackAnalytics("lista-compartida", { cantidad: visibleFavorites.length, metodo: "nativo" });
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
         setStatus("Enlace de lista copiado al portapapeles.");
-        trackAnalytics("lista-compartida", { cantidad: favorites.length, metodo: "portapapeles" });
+        trackAnalytics("lista-compartida", { cantidad: visibleFavorites.length, metodo: "portapapeles" });
       } else {
         throw new Error("clipboard-unavailable");
       }
@@ -148,15 +172,23 @@ export function FavoriteList() {
       {shared ? <SharedFavoritePreview state={shared} products={sharedCatalog.products} missingIds={sharedMissingIds} isLoading={sharedCatalog.isLoading} error={sharedCatalog.error} onApply={applyShared} onDismiss={clearShared} /> : null}
       {favorites.length > 0 ? <>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-600 dark:text-white/55">{favorites.length} de {MAX_FAVORITES} productos guardados en este navegador.</p>
+        <p className="text-sm text-slate-600 dark:text-white/55">{visibleFavorites.length} de {MAX_FAVORITES} productos guardados en este navegador.</p>
         <div className="flex flex-wrap gap-2">
-          <button className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-black uppercase tracking-wider text-slate-700 transition hover:border-accent dark:border-white/15 dark:text-white/75" onClick={shareList} type="button">Compartir lista</button>
+          {visibleFavorites.length > 0 ? (
+            <button className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-black uppercase tracking-wider text-slate-700 transition hover:border-accent dark:border-white/15 dark:text-white/75" onClick={shareList} type="button">Compartir lista</button>
+          ) : null}
           <button className="rounded-xl border border-red-300/60 px-4 py-2 text-xs font-black uppercase tracking-wider text-red-700 transition hover:bg-red-500/10 dark:border-red-400/30 dark:text-red-300" onClick={clearList} type="button">Vaciar</button>
         </div>
         </div>
+      {unavailableCount > 0 ? (
+        <p aria-live="polite" className="mb-4 text-xs font-bold text-amber-700 dark:text-amber-300">
+          {unavailableCount} producto{unavailableCount === 1 ? "" : "s"} guardado{unavailableCount === 1 ? "" : "s"} ya no está{unavailableCount === 1 ? "" : "n"} disponible{unavailableCount === 1 ? "" : "s"} en el catálogo.
+        </p>
+      ) : null}
       {storageError || status ? <p aria-live="polite" className={`mb-4 text-xs font-bold ${storageError ? "text-red-600 dark:text-red-300" : "text-accent-text"}`}>{storageError || status}</p> : null}
+        {visibleFavorites.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2">
-        {favorites.map((favorite) => (
+        {visibleFavorites.map((favorite) => (
           <article className="rounded-2xl border border-slate-200 bg-white/90 p-5 shadow-sm dark:border-white/10 dark:bg-[#0d0d12]/90" key={favorite.id}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><p className="line-clamp-2 font-black">{favorite.title}</p><p className="mt-1 text-xs text-slate-500 dark:text-white/45">{favorite.category}{favorite.brand ? ` · ${favorite.brand}` : ""}</p></div>
@@ -167,6 +199,18 @@ export function FavoriteList() {
           </article>
         ))}
         </div>
+        ) : (
+        <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-8 text-center dark:border-white/15 dark:bg-[#0c0c10]/80">
+          <p aria-live="polite" className="text-sm font-bold text-slate-600 dark:text-white/60" role="status">
+            {localCatalog.error
+              ? localCatalog.error
+              : !hasVerifiedLocalCatalog
+                ? "Consultando productos guardados…"
+                : "No hay productos activos disponibles en tu lista guardada."}
+          </p>
+          <Link className="mt-5 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-black uppercase tracking-wider text-[#070709]" href="/">Explorar catálogo</Link>
+        </div>
+        )}
       </> : null}
     </div>
   );

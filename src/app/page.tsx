@@ -14,6 +14,7 @@ import type { Metadata } from "next";
 import { buildHomeJsonLd } from "@/lib/seo";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 import { serializeCatalogCard } from "@/lib/catalog-card";
+import { filterVisibleStoreSlugs } from "@/lib/store-visibility";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -65,9 +66,11 @@ export default async function Home({ searchParams }: HomeProps) {
   const maxPrice = typeof params.maxPrice === "string" ? Number(params.maxPrice) : undefined;
   const sort = typeof params.sort === "string" ? params.sort : "";
   const storeRaw = params.store;
-  const selectedStores = storeRaw
-    ? (Array.isArray(storeRaw) ? storeRaw : storeRaw.split(",").map((s) => s.trim()).filter(Boolean))
-    : [];
+  const selectedStores = filterVisibleStoreSlugs(
+    storeRaw
+      ? (Array.isArray(storeRaw) ? storeRaw : storeRaw.split(",").map((s) => s.trim()).filter(Boolean))
+      : [],
+  );
   const page = Math.max(1, typeof params.page === "string" ? parseInt(params.page, 10) || 1 : 1);
   const data = await getCatalogData(query, selectedCategory, { maxPrice, minPrice, sort, storeFilter: selectedStores, page, brandFilter: selectedBrand });
   // La primera página se renderiza en el servidor, pero sus props todavía

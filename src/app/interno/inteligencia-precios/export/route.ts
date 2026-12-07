@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { VISIBLE_STORE_WHERE } from "@/lib/store-visibility";
 import { SITE_URL } from "@/lib/site";
 import { getPriceIntelligence, positionStatus } from "../data";
 
@@ -20,7 +21,9 @@ export async function GET(request: Request) {
   await requireAdmin();
 
   const storeSlug = new URL(request.url).searchParams.get("store") ?? "";
-  const store = await prisma.store.findUnique({ where: { slug: storeSlug } });
+  const store = storeSlug
+    ? await prisma.store.findFirst({ where: { AND: [{ slug: storeSlug }, VISIBLE_STORE_WHERE] } })
+    : null;
   if (!store) {
     return NextResponse.json({ error: "Tienda desconocida" }, { status: 404 });
   }

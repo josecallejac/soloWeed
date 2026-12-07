@@ -3,14 +3,29 @@ import { join } from "node:path";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/auth";
 import { getCatalogFreshnessHours } from "@/lib/health";
 import { prisma } from "@/lib/prisma";
+import {
+  RETIRED_STORE_SLUGS,
+  RETIRED_STORE_WHERE,
+  VISIBLE_OFFER_WHERE,
+  VISIBLE_STORE_WHERE,
+} from "@/lib/store-visibility";
 import { CATALOG_AUDIT_DIR, CATALOG_AUDIT_RUNS_DIR } from "@/lib/catalog-audit-paths";
 import { LogoutButton } from "../logout-button";
 import { exportCatalogAudit } from "../../../../scripts/export-catalog-audit";
 
 export const dynamic = "force-dynamic";
+
+const NON_RETIRED_STORE_WHERE: Prisma.StoreWhereInput = {
+  slug: { notIn: [...RETIRED_STORE_SLUGS] },
+};
+
+const NON_RETIRED_OFFER_WHERE: Prisma.OfferWhereInput = {
+  store: NON_RETIRED_STORE_WHERE,
+};
 
 type ReportsPageProps = {
   searchParams?: Promise<{
@@ -292,11 +307,16 @@ async function getOperationsStats() {
 
   try {
     const [enabledStores, offers, products, orphanOffers, stores, coverage] = await Promise.all([
-      prisma.store.count({ where: { enabled: true } }),
-      prisma.offer.count(),
-      prisma.product.count(),
-      prisma.offer.count({ where: { productId: null } }),
+      prisma.store.count({ where: VISIBLE_STORE_WHERE }),
+      prisma.offer.count({ where: NON_RETIRED_OFFER_WHERE }),
+      prisma.product.count({
+        where: {
+          OR: [{ offers: { some: NON_RETIRED_OFFER_WHERE } }, { offers: { none: {} } }],
+        },
+      }),
+      prisma.offer.count({ where: { ...NON_RETIRED_OFFER_WHERE, productId: null } }),
       prisma.store.findMany({
+        where: NON_RETIRED_STORE_WHERE,
         orderBy: { name: "asc" },
         select: {
           id: true,
@@ -308,10 +328,12 @@ async function getOperationsStats() {
       prisma.$queryRaw<Array<{ products: bigint; stores: bigint }>>`
         SELECT COUNT(*) AS "products", "stores"
         FROM (
-          SELECT "productId", COUNT(DISTINCT "storeId") AS "stores"
-          FROM "Offer"
-          WHERE "productId" IS NOT NULL
-          GROUP BY "productId"
+          SELECT o."productId", COUNT(DISTINCT o."storeId") AS "stores"
+          FROM "Offer" o
+          JOIN "Store" s ON s."id" = o."storeId"
+          WHERE o."productId" IS NOT NULL
+            AND s."slug" NOT IN (${Prisma.join([...RETIRED_STORE_SLUGS])})
+          GROUP BY o."productId"
         ) AS "coverage"
         GROUP BY "stores"
         ORDER BY "stores" ASC
@@ -319,7 +341,7 @@ async function getOperationsStats() {
     ]);
     const staleCounts = await prisma.offer.groupBy({
       by: ["storeId"],
-      where: { lastSeenAt: { lt: staleSince } },
+      where: { ...NON_RETIRED_OFFER_WHERE, lastSeenAt: { lt: staleSince } },
       _count: true,
     });
     const staleByStore = new Map(staleCounts.map((row) => [row.storeId, row._count]));
@@ -347,24 +369,34 @@ async function getOutboundClickStats() {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   try {
+    const [stores, retiredStores] = await Promise.all([
+      prisma.store.findMany({ where: NON_RETIRED_STORE_WHERE, select: { id: true, name: true } }),
+      prisma.store.findMany({ where: RETIRED_STORE_WHERE, select: { id: true } }),
+    ]);
+    const retiredStoreIds = retiredStores.map((store) => store.id);
+    const clickWhere: Prisma.OutboundClickWhereInput =
+      retiredStoreIds.length > 0 ? { storeId: { notIn: retiredStoreIds } } : {};
+
     const [total, last30Days, byStoreRaw, byProductRaw] = await Promise.all([
-      prisma.outboundClick.count(),
-      prisma.outboundClick.count({ where: { createdAt: { gte: since } } }),
-      prisma.outboundClick.groupBy({ by: ["storeId"], _count: true, where: { createdAt: { gte: since } } }),
+      prisma.outboundClick.count({ where: clickWhere }),
+      prisma.outboundClick.count({ where: { ...clickWhere, createdAt: { gte: since } } }),
+      prisma.outboundClick.groupBy({ by: ["storeId"], _count: true, where: { ...clickWhere, createdAt: { gte: since } } }),
       prisma.outboundClick.groupBy({
         by: ["productId"],
         _count: true,
-        where: { createdAt: { gte: since }, productId: { not: null } },
+        where: { ...clickWhere, createdAt: { gte: since }, productId: { not: null } },
         orderBy: { _count: { productId: "desc" } },
         take: 10,
       }),
     ]);
 
-    const stores = await prisma.store.findMany({ select: { id: true, name: true } });
     const storeNames = new Map(stores.map((store) => [store.id, store.name]));
     const productIds = byProductRaw.map((row) => row.productId).filter((id): id is number => id !== null);
     const products = productIds.length > 0
-      ? await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } })
+      ? await prisma.product.findMany({
+          where: { id: { in: productIds }, offers: { some: VISIBLE_OFFER_WHERE } },
+          select: { id: true, name: true },
+        })
       : [];
     const productNames = new Map(products.map((product) => [product.id, product.name]));
 
@@ -374,11 +406,11 @@ async function getOutboundClickStats() {
       byStore: byStoreRaw
         .map((row) => ({ name: storeNames.get(row.storeId) ?? `Tienda ${row.storeId}`, count: row._count }))
         .sort((a, b) => b.count - a.count),
-      topProducts: byProductRaw.map((row) => ({
-        id: row.productId!,
-        name: productNames.get(row.productId!) ?? `Producto ${row.productId}`,
-        count: row._count,
-      })),
+      topProducts: byProductRaw.flatMap((row) => {
+        if (row.productId === null) return [];
+        const name = productNames.get(row.productId);
+        return name ? [{ id: row.productId, name, count: row._count }] : [];
+      }),
     };
   } catch {
     return { total: 0, last30Days: 0, byStore: [], topProducts: [] };

@@ -40,10 +40,6 @@ npm run dev
 El proyecto debe seguir usando Webpack. Reinicia por completo `npm run dev`
 después de cambiar variables: Next.js no recarga el entorno con hot reload.
 
-La preview simulada está disponible en desarrollo en
-`/precios/friendlygrow-preview`. Sus datos y enlaces están aislados de
-PostgreSQL; las fichas reales `/productos/...` sí requieren la base.
-
 La canasta inteligente (`/canasta`) es deliberadamente local al navegador: conserva
 la clave v1 de productos, agrega cantidades de 1 a 99 y guarda el despacho bajo
 `soloweed:basket-shipping:v1`. El botón Compartir genera un fragmento `#v=1` con
@@ -120,10 +116,6 @@ El webhook del servidor debe invocar la entrada versionada
 `fetch`/checkout, delega en `deploy.sh` y, si el deploy falla, restaura el checkout
 a la SHA previa. El script asume que la base existente ya está ejecutándose y que
 el volumen externo está presente.
-
-Opcionalmente, `PRICING_DEMO_TOKEN=<token-largo-y-aleatorio>` habilita la preview
-simulada dentro del Docker productivo en `/precios/<token>`. Si no se define, la
-preview permanece deshabilitada en producción.
 
 ## Build Y Verificacion
 
@@ -566,7 +558,7 @@ los vinculos de productos con 3 o mas tiendas:
 
 ```powershell
 npx tsx scripts/protect-multistore-links.ts --save
-$env:UPGRADE_STORES="friendlygrow"; $env:UPGRADE_LEVELS="2,3,4,5"; npx tsx scripts/find-store-upgrades.ts
+$env:UPGRADE_STORES="kushbreak"; $env:UPGRADE_LEVELS="2,3,4"; npx tsx scripts/find-store-upgrades.ts
 ```
 
 Despues de revisar manualmente cada candidato, crea un JSON explicito con esta forma:
@@ -607,6 +599,46 @@ npm run model:backfill
 `brand:backfill` es no destructivo: no pisa `brandKey` existentes con null ni cambia `Product.brandKey` (parte de la URL publica). Las listas de marcas/aliases viven en `src/lib/matching-constants.ts`.
 
 Si cambias slugs o keys, verifica que `brandKey`, `modelKey` y `modelSlug` sigan sincronizados.
+
+## Retiro Manual De Tienda (Friendly Grow)
+
+El retiro definitivo de `friendlygrow` desde PostgreSQL es una operación manual
+y separada del deploy normal. El script versionado `scripts/retire-friendlygrow.sql`
+corre en una transacción con `lock_timeout`/`statement_timeout` cortos, toma
+locks `EXCLUSIVE` sobre las tablas afectadas (bloquea escritores concurrentes sin
+bloquear lecturas públicas) y termina en **`ROLLBACK;` por defecto** para exigir
+dry-run antes de aplicar.
+
+Procedimiento obligatorio en orden:
+
+1. **Respaldo verificado**: ejecuta un backup de PostgreSQL antes de iniciar la
+   ventana (`scripts/ops/backup-postgres.sh`) y valida su checksum `.sha256`
+   (y, si corresponde, `scripts/ops/restore-postgres-test.sh`).
+2. **Pausar escritores durante la ventana**: detén o pausa los timers y tareas
+   que escriben en la base (`soloweed-catalog.timer`, scrapes manuales, curación,
+   `prices:refresh`, scripts de enlace) para evitar contención con los locks y
+   que se re-inserten ofertas mientras dura la ventana.
+3. **Publicar cambios del scraper antes de reanudar escritores**: asegúrate de
+   que la versión del código sin `friendlygrow` en el scraper esté desplegada
+   antes de volver a habilitar cualquier timer o ejecución de scrape.
+4. **Dry-run transaccional (`ROLLBACK` por defecto)**: ejecuta
+   `scripts/retire-friendlygrow.sql` tal cual contra PostgreSQL (con
+   `psql -v ON_ERROR_STOP=1 -f scripts/retire-friendlygrow.sql`) y revisa todos
+   los conteos reportados (`stores`, `offers`, `histories`, `decisions`, `clicks`,
+   `previously_4plus_groups`, `orphaned_products`, `affected_images`) y los
+   conteos post-mutación (todos en `0` antes del `ROLLBACK`).
+5. **Revisión y aprobación explícita**: verifica especialmente el impacto en
+   grupos que eran de 4+ tiendas, productos que quedarán eliminados por tener
+   solo ofertas de `friendlygrow` e imágenes limpiadas, y obtén aprobación
+   explícita antes de persistir cambios.
+6. **Aplicar con `COMMIT`**: únicamente tras la aprobación explícita, ejecuta el
+   script reemplazando el `ROLLBACK;` final por `COMMIT;` (con
+   `ON_ERROR_STOP=1`). Luego reanuda los timers/escritores ya con el código
+   actualizado desplegado.
+7. **Refrescar caché del frontend**: refresca o invalida la caché del frontend
+   (redespliegue/reinicio del contenedor web según corresponda) y valida
+   `/api/health`, `/`, `/sitemap.xml` y fichas afectadas para confirmar que no
+   queden ofertas ni imágenes servidas desde caché.
 
 ## Checklist Por Tipo De Cambio
 

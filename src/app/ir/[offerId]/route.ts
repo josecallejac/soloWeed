@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { SITE_URL } from "@/lib/site";
+import { VISIBLE_OFFER_WHERE } from "@/lib/store-visibility";
 
 // Redirect saliente con tracking: registra el clic en OutboundClick y manda
 // al usuario a la URL real de la oferta en la tienda.
@@ -14,8 +15,8 @@ export async function GET(
     return NextResponse.redirect(new URL("/", SITE_URL));
   }
 
-  const offer = await prisma.offer.findUnique({
-    where: { id },
+  const offer = await prisma.offer.findFirst({
+    where: { id, ...VISIBLE_OFFER_WHERE },
     select: { url: true, storeId: true, productId: true },
   });
   if (!offer) {

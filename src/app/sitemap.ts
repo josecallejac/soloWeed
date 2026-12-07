@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/prisma";
 import { SITE_URL, productPath } from "@/lib/site";
-import { isProductAlias } from "@/lib/product-aliases";
+import { isProductAlias, productSlugKey, resolveProductSlug } from "@/lib/product-aliases";
 import { brandLandingPath, categoryLandingPath, catalogSegmentSlug, isPublicCatalogCategory } from "@/lib/catalog-landing";
+import { VISIBLE_OFFER_WHERE, visibleStoreSql } from "@/lib/store-visibility";
 
 // El sitemap depende del catalogo vivo. No debe conectarse a la base durante
 // el build: en produccion se genera bajo demanda y, ante una caida puntual,
@@ -23,14 +24,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         where: {
           brandKey: { not: null },
           modelSlug: { not: null },
-          offers: { some: { store: { enabled: true } } },
+          offers: { some: VISIBLE_OFFER_WHERE },
         },
         select: {
           brandKey: true,
           modelSlug: true,
           updatedAt: true,
           offers: {
-            where: { store: { enabled: true } },
+            where: VISIBLE_OFFER_WHERE,
             select: { lastSeenAt: true },
             orderBy: { lastSeenAt: "desc" },
             take: 1,
@@ -44,7 +45,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         SELECT p."brand", p."brandKey", p."category", MAX(o."lastSeenAt") AS "lastModified"
         FROM "Product" p
         INNER JOIN "Offer" o ON o."productId" = p."id"
-        INNER JOIN "Store" s ON s."id" = o."storeId" AND s."enabled" = true
+        INNER JOIN "Store" s ON s."id" = o."storeId" AND ${visibleStoreSql("s")}
         GROUP BY p."id", p."brand", p."brandKey", p."category"
         HAVING COUNT(DISTINCT o."storeId") > 1
       `,
@@ -66,6 +67,64 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (row.brand?.trim() && row.brandKey) {
         const current = brands.get(row.brandKey);
         if (!current || lastModified > current) brands.set(row.brandKey, lastModified);
+      }
+    }
+
+    const productEntries = new Map<string, { brandKey: string; modelSlug: string; lastModified: Date }>();
+    const pendingCanonicalAliases = new Map<string, { brandKey: string; modelSlug: string; lastModified: Date }>();
+
+    for (const product of products) {
+      const brandKey = product.brandKey!;
+      const modelSlug = product.modelSlug!;
+      const lastModified = product.offers[0]?.lastSeenAt ?? product.updatedAt;
+      if (!isProductAlias(brandKey, modelSlug)) {
+        const key = productSlugKey(brandKey, modelSlug);
+        const pending = pendingCanonicalAliases.get(key);
+        const mergedLastModified =
+          pending && pending.lastModified > lastModified ? pending.lastModified : lastModified;
+        if (pending) pendingCanonicalAliases.delete(key);
+        const existing = productEntries.get(key);
+        if (!existing || mergedLastModified > existing.lastModified) {
+          productEntries.set(key, { brandKey, modelSlug, lastModified: mergedLastModified });
+        }
+      } else {
+        const canonical = resolveProductSlug(brandKey, modelSlug);
+        const key = productSlugKey(canonical.brandKey, canonical.modelSlug);
+        const existing = productEntries.get(key);
+        if (existing) {
+          if (lastModified > existing.lastModified) existing.lastModified = lastModified;
+        } else {
+          const pending = pendingCanonicalAliases.get(key);
+          if (!pending || lastModified > pending.lastModified) {
+            pendingCanonicalAliases.set(key, {
+              brandKey: canonical.brandKey,
+              modelSlug: canonical.modelSlug,
+              lastModified,
+            });
+          }
+        }
+      }
+    }
+
+    if (pendingCanonicalAliases.size > 0) {
+      const canonicalProducts = await prisma.product.findMany({
+        where: {
+          OR: [...pendingCanonicalAliases.values()].map((entry) => ({
+            brandKey: entry.brandKey,
+            modelSlug: entry.modelSlug,
+          })),
+        },
+        select: { brandKey: true, modelSlug: true },
+      });
+      for (const canonical of canonicalProducts) {
+        if (!canonical.brandKey || !canonical.modelSlug) continue;
+        const key = productSlugKey(canonical.brandKey, canonical.modelSlug);
+        const pending = pendingCanonicalAliases.get(key);
+        if (!pending) continue;
+        const existing = productEntries.get(key);
+        if (!existing || pending.lastModified > existing.lastModified) {
+          productEntries.set(key, pending);
+        }
       }
     }
 
@@ -95,9 +154,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         changeFrequency: "daily" as const,
         priority: 0.6,
       })),
-      ...products.filter((product) => !isProductAlias(product.brandKey!, product.modelSlug!)).map((product) => ({
-        url: `${SITE_URL}${productPath(product.brandKey!, product.modelSlug!)}`,
-        lastModified: product.offers[0]?.lastSeenAt ?? product.updatedAt,
+      ...[...productEntries.values()].map((product) => ({
+        url: `${SITE_URL}${productPath(product.brandKey, product.modelSlug)}`,
+        lastModified: product.lastModified,
         changeFrequency: "daily" as const,
         priority: 0.8,
       })),

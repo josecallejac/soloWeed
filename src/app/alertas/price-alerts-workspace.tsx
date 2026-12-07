@@ -12,9 +12,10 @@ import { MAX_PRICE_ALERTS, PRICE_ALERTS_COLLECTION, type PriceAlert } from "@/li
 export function PriceAlertsWorkspace() {
   const { isReady, items: alerts, storageError, update } = useStoredCollection(PRICE_ALERTS_COLLECTION);
   const productIds = useMemo(() => alerts.map((alert) => alert.productId), [alerts]);
-  const { error, isLoading, products, retry } = useCatalogProducts(productIds);
+  const { error, isLoading, missingIds, products, retry } = useCatalogProducts(productIds);
   const [status, setStatus] = useState("");
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
+  const missingIdsSet = useMemo(() => new Set(missingIds), [missingIds]);
   const lastFocusRefresh = useRef(0);
 
   useEffect(() => {
@@ -40,19 +41,21 @@ export function PriceAlertsWorkspace() {
   }, [alerts.length, isReady, retry]);
 
   function removeAlert(alert: PriceAlert) {
+    const product = productsById.get(alert.productId);
     const result = update((current) => current.filter((entry) => entry.productId !== alert.productId));
     if (!result.ok) return;
     setStatus("Alerta eliminada.");
-    trackAnalytics("alerta-eliminada", { categoria: alert.category, producto_id: alert.productId });
+    trackAnalytics("alerta-eliminada", { categoria: product?.category ?? "No disponible", producto_id: alert.productId });
   }
 
   function updateAlert(alert: PriceAlert, targetPrice: number) {
+    const product = productsById.get(alert.productId);
     const result = update((current) => current.map((entry) => entry.productId === alert.productId
       ? { ...entry, targetPrice }
       : entry));
     if (!result.ok) return false;
     setStatus("Precio objetivo actualizado.");
-    trackAnalytics("alerta-editada", { categoria: alert.category, producto_id: alert.productId });
+    trackAnalytics("alerta-editada", { categoria: product?.category ?? "No disponible", producto_id: alert.productId });
     return true;
   }
 
@@ -84,11 +87,14 @@ export function PriceAlertsWorkspace() {
         <Link className="text-xs font-black uppercase tracking-wider text-slate-500 hover:text-accent-text dark:text-white/45" href="/">Agregar desde catálogo →</Link>
       </div>
       {error ? <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200"><span>{error}</span><button className="rounded-lg border border-current px-3 py-1.5 text-[10px] font-black uppercase tracking-wider" onClick={retry} type="button">Reintentar</button></div> : null}
+      {missingIds.length > 0 ? <div className="mb-4 rounded-2xl border border-slate-300 bg-slate-50 p-4 text-sm leading-6 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-white/55">Algunas alertas guardadas corresponden a productos que ya no están disponibles en el catálogo.</div> : null}
       <div className="grid gap-4 md:grid-cols-2">
         {alerts.map((alert) => (
           <AlertCard
             alert={alert}
+            hasError={Boolean(error)}
             isLoading={isLoading}
+            isMissing={missingIdsSet.has(alert.productId)}
             key={alert.productId}
             onRemove={() => removeAlert(alert)}
             onUpdate={(targetPrice) => updateAlert(alert, targetPrice)}
@@ -104,18 +110,24 @@ function AlertCard({
   alert,
   product,
   isLoading,
+  isMissing,
+  hasError,
   onRemove,
   onUpdate,
 }: {
   alert: PriceAlert;
   product?: BasketProduct;
   isLoading: boolean;
+  isMissing: boolean;
+  hasError: boolean;
   onRemove: () => void;
   onUpdate: (targetPrice: number) => boolean;
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [target, setTarget] = useState(String(alert.targetPrice));
   const [validationMessage, setValidationMessage] = useState("");
+  const isPending = !product && isLoading;
+  const accessibleName = product?.name ?? (isPending ? "producto en consulta" : "producto no disponible");
   const currentPrice = product?.offers
     .filter((offer) => offer.inStock && offer.price > 0)
     .sort((first, second) => first.price - second.price)[0]?.price ?? null;
@@ -138,16 +150,40 @@ function AlertCard({
     <article className={`rounded-3xl border p-5 shadow-sm ${reached ? "border-emerald-500/35 bg-emerald-500/10" : "border-slate-200 bg-white/85 dark:border-white/10 dark:bg-[#0c0c10]/85"}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <Link className="line-clamp-2 font-black hover:text-accent-text" href={product?.href ?? alert.href}>{product?.name ?? alert.title}</Link>
-          <p className="mt-1 text-xs text-slate-500 dark:text-white/45">{product?.category ?? alert.category}{(product?.brand ?? alert.brand) ? ` · ${product?.brand ?? alert.brand}` : ""}</p>
+          {product ? (
+            <Link className="line-clamp-2 font-black hover:text-accent-text" href={product.href}>{product.name}</Link>
+          ) : (
+            <p className="line-clamp-2 font-black text-slate-500 dark:text-white/55">{isPending ? "Consultando producto…" : "Producto no disponible"}</p>
+          )}
+          <p className="mt-1 text-xs text-slate-500 dark:text-white/45">
+            {product
+              ? `${product.category}${product.brand ? ` · ${product.brand}` : ""}`
+              : isPending
+                ? "Verificando disponibilidad en catálogo"
+                : hasError && !isMissing
+                  ? "No se pudo verificar este producto ahora"
+                  : "Ya no está disponible en el catálogo"}
+          </p>
         </div>
-        <button aria-label={`Eliminar alerta de ${alert.title}`} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-black text-slate-500 hover:border-red-400 hover:text-red-600 dark:border-white/15 dark:text-white/45 dark:hover:text-red-300" onClick={onRemove} type="button">×</button>
+        <button aria-label={`Eliminar alerta de ${accessibleName}`} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-black text-slate-500 hover:border-red-400 hover:text-red-600 dark:border-white/15 dark:text-white/45 dark:hover:text-red-300" onClick={onRemove} type="button">×</button>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-3">
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/5"><p className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-white/45">Objetivo</p><p className="mt-1 font-mono text-lg font-black">{formatPrice(alert.targetPrice)}</p></div>
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/5"><p className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-white/45">Actual</p><p className={`mt-1 font-mono text-lg font-black ${reached ? "text-emerald-700 dark:text-emerald-300" : ""}`}>{isLoading ? "…" : currentPrice !== null ? formatPrice(currentPrice) : "Sin stock"}</p></div>
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/5"><p className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-white/45">Actual</p><p className={`mt-1 font-mono text-lg font-black ${reached ? "text-emerald-700 dark:text-emerald-300" : ""}`}>{isLoading ? "…" : !product ? "No disponible" : currentPrice !== null ? formatPrice(currentPrice) : "Sin stock"}</p></div>
       </div>
-      <p className={`mt-4 text-xs font-bold ${reached ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500 dark:text-white/45"}`}>{reached ? "¡Objetivo alcanzado! Revisa la tienda." : currentPrice !== null ? `Faltan ${formatPrice(Math.max(0, currentPrice - alert.targetPrice))} para tu objetivo.` : "No hay una oferta con stock disponible."}</p>
+      <p className={`mt-4 text-xs font-bold ${reached ? "text-emerald-700 dark:text-emerald-300" : "text-slate-500 dark:text-white/45"}`}>
+        {isPending
+          ? "Consultando ofertas vigentes…"
+          : !product
+            ? hasError && !isMissing
+              ? "No pudimos verificar el precio actual. Puedes reintentar o eliminar esta alerta."
+              : "Este producto ya no está disponible en el catálogo. Puedes eliminar esta alerta."
+            : reached
+              ? "¡Objetivo alcanzado! Revisa la tienda."
+              : currentPrice !== null
+                ? `Faltan ${formatPrice(Math.max(0, currentPrice - alert.targetPrice))} para tu objetivo.`
+                : "No hay una oferta con stock disponible."}
+      </p>
       {isEditing ? (
         <form className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/5" onKeyDown={(event) => { if (event.key === "Escape") setIsEditing(false); }} onSubmit={saveTarget}>
           <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-white/45">Nuevo precio objetivo<input autoFocus className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm font-black outline-none focus:border-accent dark:border-white/15 dark:bg-[#0c0c10] dark:text-white" min="1" onChange={(event) => setTarget(event.target.value)} step="1" type="number" value={target} /></label>

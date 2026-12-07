@@ -19,7 +19,8 @@ El scraper vive en `scripts/scrape.ts`. Ahi se concentran:
 - Piranha (PrestaShop)
 - GrowBarato Chile (PrestaShop)
 - Kushbreak (Jumpseller, agregada 17 jul 2026)
-- Friendly Grow (Jumpseller, agregada 24 jul 2026)
+
+Nota historica: Friendly Grow (Jumpseller, agregada 24 jul 2026) fue retirada de la configuracion activa del scraper; el retiro manual de sus datos en PostgreSQL se documenta en `docs/RUNBOOK.md` (`scripts/retire-friendlygrow.sql`).
 
 ## URLs Permitidas
 

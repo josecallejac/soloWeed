@@ -36,11 +36,11 @@
 //
 // Uso:
 //   npx tsx scripts/find-orphan-pairs-by-image.ts
-//   $env:ORPHIMG_STORE="friendlygrow"; $env:ORPHIMG_TOP="3"; npx tsx scripts/find-orphan-pairs-by-image.ts
+//   $env:ORPHIMG_STORE="kushbreak"; $env:ORPHIMG_TOP="3"; npx tsx scripts/find-orphan-pairs-by-image.ts
 //   $env:ORPHIMG_ENGINE="dhash"; npx tsx scripts/find-orphan-pairs-by-image.ts   # sin CLIP (rapido)
 //
 // Env:
-//   ORPHIMG_STORE       slug de la tienda foco            (default "friendlygrow")
+//   ORPHIMG_STORE       slug de la tienda foco            (default "kushbreak")
 //   ORPHIMG_AGAINST     slugs contra los que cruzar, coma (default: todas las demas)
 //   ORPHIMG_TOP         candidatas por huerfana foco      (default 3, por senal)
 //   ORPHIMG_ENGINE      dhash | clip | both               (default "both")
@@ -50,7 +50,7 @@
 //   ORPHIMG_MAX_PROMISC descartar contrapartes que salen  (default 0 = no descartar,
 //                       en mas de N filas                  solo marcar la columna)
 //   ORPHIMG_KEEP_EXCLUSIVE  no podar las marcas exclusivas (default "0" = podarlas)
-//   ORPHIMG_OUT         ruta del CSV                      (default reports/r60-fg-imagen.csv)
+//   ORPHIMG_OUT         ruta del CSV                      (default reports/orphan-pairs-by-image-<store>.csv)
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -61,7 +61,7 @@ import { scoreSuggestion, type ReviewOfferInput } from "../src/lib/matching";
 import { computeHash, fetchImage, hammingDistance, type OfferRow } from "./match-by-image";
 import { computeEmbeddings, cosineSimilarity } from "./match-by-embedding";
 
-const FOCUS_STORE = (process.env.ORPHIMG_STORE ?? "friendlygrow").trim();
+const FOCUS_STORE = (process.env.ORPHIMG_STORE ?? "kushbreak").trim();
 const AGAINST = (process.env.ORPHIMG_AGAINST ?? "")
   .split(",")
   .map((s) => s.trim())
@@ -75,7 +75,7 @@ const MIN_SIM = Number(process.env.ORPHIMG_MIN_SIM ?? "0.93");
 const INCLUDE_OOS = (process.env.ORPHIMG_INCLUDE_OOS ?? "0") !== "0";
 const MAX_PROMISC = Number(process.env.ORPHIMG_MAX_PROMISC ?? "0");
 const KEEP_EXCLUSIVE = (process.env.ORPHIMG_KEEP_EXCLUSIVE ?? "0") !== "0";
-const OUT_CSV = process.env.ORPHIMG_OUT ?? path.join("reports", "r60-fg-imagen.csv");
+const OUT_CSV = process.env.ORPHIMG_OUT ?? path.join("reports", `orphan-pairs-by-image-${FOCUS_STORE}.csv`);
 const DOWNLOAD_CONCURRENCY = 8;
 
 type Orphan = {
