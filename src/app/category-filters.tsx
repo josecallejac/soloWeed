@@ -73,6 +73,7 @@ export function CategoryFilters({ categories, query, selectedCategory, sort, min
 function FilterLink({ active, children, href }: { active: boolean; children: React.ReactNode; href: string }) {
   return (
     <Link
+      aria-current={active ? "page" : undefined}
       className={`group flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition-all duration-300 border ${
         active
           ? "bg-accent text-black border-accent shadow-[0_0_20px_rgba(192,255,0,0.3)]"

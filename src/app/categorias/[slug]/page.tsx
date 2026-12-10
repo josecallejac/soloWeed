@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CatalogLanding } from "@/app/catalog-landing";
+import { CategoryFilters } from "@/app/category-filters";
+import { FiltersPanel } from "@/app/filters-panel";
 import { getCatalogData } from "@/app/catalog-data";
 import { findCategoryBySlug, categoryLandingPath } from "@/lib/catalog-landing";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
@@ -35,7 +37,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
 }
 
 export default async function CategoryPage({ params }: CategoryPageProps) {
-  const { category } = await resolveCategory((await params).slug);
+  const { category, data: catalogData } = await resolveCategory((await params).slug);
   if (!category) notFound();
 
   const data = await getCatalogData("", category.category, { sort: "stores_desc", page: 1 });
@@ -47,6 +49,19 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
       eyebrow="Categoría"
       filters={{ query: "", category: category.category, brand: "", sort: "stores_desc", minPrice: "", maxPrice: "", stores: [] }}
       relatedBrands={data.brands}
+      sidebar={(
+        <FiltersPanel activeCount={1} key={category.category}>
+          <CategoryFilters
+            categories={catalogData.categories}
+            maxPrice=""
+            minPrice=""
+            query=""
+            selectedCategory={category.category}
+            sort=""
+            stores={[]}
+          />
+        </FiltersPanel>
+      )}
       title={category.category}
     />
   );
