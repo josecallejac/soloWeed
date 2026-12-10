@@ -150,32 +150,49 @@ test.describe("SoloWeed local features", () => {
   });
 
   test("previews a shared list and imports it only after confirmation", async ({ page }) => {
+    const mockedProducts = new Map([
+      [999, { id: 999, name: "Favorito local", href: "/productos/raw/favorito-local", price: 1200 }],
+      [123, { id: 123, name: "Producto compartido", href: "/productos/raw/producto-compartido", price: 1000 }],
+      [456, { id: 456, name: "Producto alternativo", href: "/productos/raw/producto-alternativo", price: 1000 }],
+    ]);
+
     await page.route("**/api/canasta*", async (route) => {
-      const sharedId = new URL(route.request().url()).searchParams.get("ids") === "456" ? 456 : 123;
+      const rawIds = new URL(route.request().url()).searchParams.get("ids") ?? "";
+      const requestedIds = [...new Set(
+        rawIds
+          .split(",")
+          .map((value) => Number(value))
+          .filter((value) => Number.isInteger(value) && value > 0),
+      )];
+      const products = requestedIds.flatMap((id) => {
+        const entry = mockedProducts.get(id);
+        if (!entry) return [];
+        return [{
+          id: entry.id,
+          name: entry.name,
+          href: entry.href,
+          category: "Papelillos",
+          brand: "RAW",
+          imageUrl: null,
+          offers: [{
+            id: entry.id * 10 + 1,
+            productId: entry.id,
+            storeId: 1,
+            storeName: "Tienda 1",
+            storeSlug: "tienda-1",
+            price: entry.price,
+            inStock: true,
+            lastSeenAt: "2026-08-25T12:00:00.000Z",
+            url: `https://example.com/${entry.id * 10 + 1}`,
+          }],
+        }];
+      });
+      const foundIds = new Set(products.map((product) => product.id));
+      const missingIds = requestedIds.filter((id) => !foundIds.has(id));
+
       await route.fulfill({
         contentType: "application/json",
-        body: JSON.stringify({
-          products: [{
-            id: sharedId,
-            name: sharedId === 456 ? "Producto alternativo" : "Producto compartido",
-            href: `/productos/raw/${sharedId === 456 ? "producto-alternativo" : "producto-compartido"}`,
-            category: "Papelillos",
-            brand: "RAW",
-            imageUrl: null,
-            offers: [{
-              id: sharedId * 10 + 1,
-              productId: sharedId,
-              storeId: 1,
-              storeName: "Tienda 1",
-              storeSlug: "tienda-1",
-              price: 1000,
-              inStock: true,
-              lastSeenAt: "2026-08-25T12:00:00.000Z",
-              url: "https://example.com/1231",
-            }],
-          }],
-          missingIds: [],
-        }),
+        body: JSON.stringify({ products, missingIds }),
       });
     });
     await page.addInitScript(() => {
