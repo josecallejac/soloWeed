@@ -4,6 +4,11 @@ import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { formatPrice } from "@/lib/format";
 import {
+  buildPriceHistoryChartData,
+  type HistoryWindowDays,
+  type StoreHistoryInput,
+} from "@/lib/price-history";
+import {
   LineChart,
   Line,
   XAxis,
@@ -13,42 +18,56 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-type HistoryPoint = { price: number; recordedAt: Date };
-type StoreLine = { currentPrice: number; histories: HistoryPoint[]; storeName: string };
+export type { StoreHistoryInput } from "@/lib/price-history";
 
 type PriceHistoryChartProps = {
   onlyOnFullCoverage?: boolean;
-  stores: StoreLine[];
+  stores: StoreHistoryInput[];
   totalStores: number;
+  freshnessHours?: number;
 };
 
-const COLORS = ["#C0FF00", "#39FF14", "#00E5FF", "#FF2E93", "#FFB800"];
+const DARK_COLORS = ["#74A662", "#10B981", "#06B6D4", "#F43F5E", "#F59E0B", "#A855F7"];
+const LIGHT_COLORS = ["#3D6A33", "#059669", "#0284C7", "#E11D48", "#D97706", "#7C3AED"];
+
+type TooltipPayloadEntry = {
+  color?: string;
+  name?: string;
+  value?: number | null;
+};
+
+type CustomTooltipProps = {
+  active?: boolean;
+  payload?: TooltipPayloadEntry[];
+  label?: number;
+  hiddenStores?: Record<string, boolean>;
+};
 
 function fmtDate(t: number) {
   return new Date(t).toLocaleDateString("es-CL", { day: "numeric", month: "short" });
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const CustomTooltip = ({ active, payload, label, hiddenStores }: any) => {
-  if (active && payload && payload.length) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const visiblePayload = payload.filter((entry: any) => !hiddenStores?.[entry.name]);
+const CustomTooltip = ({ active, payload, label, hiddenStores }: CustomTooltipProps) => {
+  if (active && payload && payload.length && typeof label === "number") {
+    const visiblePayload = payload.filter(
+      (entry): entry is TooltipPayloadEntry & { name: string; value: number } =>
+        typeof entry.name === "string" && !hiddenStores?.[entry.name] && typeof entry.value === "number",
+    );
     if (visiblePayload.length === 0) return null;
 
     return (
-      <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0c0c10]/95 p-4 shadow-2xl backdrop-blur-md font-mono">
-        <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-white/60">
-          📅 {fmtDate(label)}
+      <div className="rounded-xl border border-black/12 bg-white p-3.5 font-mono shadow-xl dark:border-white/15 dark:bg-[#0c0c10]">
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-white/55">
+          {fmtDate(label)}
         </p>
-        <div className="space-y-2">
-          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-          {visiblePayload.map((entry: any, index: number) => (
-            <div className="flex items-center justify-between gap-6 text-xs font-bold" key={index}>
+        <div className="space-y-1.5">
+          {visiblePayload.map((entry, index) => (
+            <div className="flex items-center justify-between gap-6 text-xs font-semibold" key={`${entry.name}-${index}`}>
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full shadow-[0_0_8px_rgba(192,255,0,0.5)]" style={{ backgroundColor: entry.color }} />
-                <span className="text-slate-800 dark:text-zinc-200">{entry.name}</span>
+                <span className="size-2.5 rounded-full" style={{ backgroundColor: entry.color }} />
+                <span className="text-zinc-800 dark:text-zinc-200">{entry.name}</span>
               </div>
-              <span className="text-slate-900 dark:text-accent-text font-black">{formatPrice(entry.value)}</span>
+              <span className="font-bold tabular-nums text-[#09090b] dark:text-accent-text">{formatPrice(entry.value)}</span>
             </div>
           ))}
         </div>
@@ -58,10 +77,11 @@ const CustomTooltip = ({ active, payload, label, hiddenStores }: any) => {
   return null;
 };
 
-export function PriceHistoryChart({ onlyOnFullCoverage, stores, totalStores }: PriceHistoryChartProps) {
-  const { systemTheme, theme } = useTheme();
+export function PriceHistoryChart({ onlyOnFullCoverage, stores, totalStores, freshnessHours }: PriceHistoryChartProps) {
+  const { resolvedTheme, systemTheme, theme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [now] = useState(() => Date.now());
+  const [windowDays, setWindowDays] = useState<HistoryWindowDays>(90);
   const [hiddenStores, setHiddenStores] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -69,12 +89,9 @@ export function PriceHistoryChart({ onlyOnFullCoverage, stores, totalStores }: P
     return () => clearTimeout(timer);
   }, []);
 
-  const currentTheme = theme === "system" ? systemTheme : theme;
-  const isDark = currentTheme === "dark" || (typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
-
-  const activeStores = useMemo(() => {
-    return stores.filter((s) => s.histories.length >= 1);
-  }, [stores]);
+  const currentTheme = resolvedTheme ?? (theme === "system" ? systemTheme : theme);
+  const isDark = currentTheme ? currentTheme === "dark" : true;
+  const palette = isDark ? DARK_COLORS : LIGHT_COLORS;
 
   const toggleStore = (storeName: string) => {
     setHiddenStores((prev) => ({
@@ -83,144 +100,191 @@ export function PriceHistoryChart({ onlyOnFullCoverage, stores, totalStores }: P
     }));
   };
 
-  const chartData = useMemo(() => {
-    if (onlyOnFullCoverage && totalStores < 2) return [];
-    if (activeStores.length === 0) return [];
-
-    const allTimes = new Set<number>();
-    activeStores.forEach((line) => {
-      line.histories.forEach((h) => allTimes.add(new Date(h.recordedAt).getTime()));
+  const { chartData, hasSufficientData, activeStores } = useMemo(() => {
+    return buildPriceHistoryChartData({
+      stores,
+      windowDays,
+      now,
+      freshnessHours,
+      onlyOnFullCoverage,
+      totalStores,
     });
+  }, [stores, windowDays, now, freshnessHours, onlyOnFullCoverage, totalStores]);
 
-    allTimes.add(now);
+  const windowStart = now - windowDays * 24 * 60 * 60 * 1000;
 
-    const sortedTimes = Array.from(allTimes).sort((a, b) => a - b);
-
-    const lastKnownPrice: Record<string, number | null> = {};
-    activeStores.forEach((l) => (lastKnownPrice[l.storeName] = null));
-
-    const data = sortedTimes.map((time) => {
-      const dataPoint: Record<string, number | null> = { time };
-
-      activeStores.forEach((line) => {
-        const exactMatch = line.histories.find((h) => new Date(h.recordedAt).getTime() === time);
-        if (exactMatch) {
-          lastKnownPrice[line.storeName] = exactMatch.price;
-        }
-
-        dataPoint[line.storeName] = lastKnownPrice[line.storeName];
-      });
-      return dataPoint;
-    });
-
-    return data;
-  }, [activeStores, totalStores, onlyOnFullCoverage, now]);
-
-  if (!mounted || chartData.length === 0) return null;
+  if (onlyOnFullCoverage && totalStores < 2) return null;
+  if (!mounted) {
+    return (
+      <div
+        role="region"
+        aria-label="Historial de precios"
+        aria-busy="true"
+        className="rounded-2xl border border-black/10 bg-white p-5 sm:p-7 dark:border-white/10 dark:bg-[#0c0c10]"
+      >
+        <div className="mb-6 h-12 w-56 animate-pulse rounded-xl bg-black/5 dark:bg-white/5" />
+        <div className="h-[320px] w-full animate-pulse rounded-xl bg-black/5 dark:bg-white/5" />
+      </div>
+    );
+  }
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0c0c10]/80 p-6 sm:p-8 shadow-xl dark:shadow-2xl backdrop-blur-md transition-all hover:border-slate-300 dark:hover:border-white/20">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(192,255,0,0.06),transparent_50%)] pointer-events-none" />
-      
-      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div
+      role="region"
+      aria-label="Historial de precios"
+      className="rounded-2xl border border-black/10 bg-white p-5 transition-colors sm:p-7 dark:border-white/10 dark:bg-[#0c0c10]"
+    >
+      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent-text font-mono">
+          <p className="font-mono text-xs font-semibold text-accent-text">
             Tendencia en el tiempo
           </p>
-          <h3 className="mt-1 text-2xl font-black uppercase tracking-wider text-slate-900 dark:text-white font-mono">
+          <h3 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-[#09090b] dark:text-white">
             Evolución de precios
           </h3>
         </div>
 
-        <div className="inline-flex items-center gap-2 rounded-lg bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/5 px-3 py-1.5 text-xs font-mono font-bold text-slate-700 dark:text-white/70">
-          <span className="size-2 rounded-full bg-accent animate-ping" />
-          Monitoreo interactivo
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Time Window Buttons (30d / 90d) */}
+          <div
+            className="inline-flex items-center gap-1 rounded-xl border border-black/10 bg-[#f6f6f3] p-1 dark:border-white/10 dark:bg-[#14141a]"
+            role="group"
+            aria-label="Ventana de tiempo para el historial de precios"
+          >
+            <button
+              type="button"
+              onClick={() => setWindowDays(30)}
+              aria-pressed={windowDays === 30}
+              className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                windowDays === 30
+                  ? "bg-accent text-accent-foreground"
+                  : "text-zinc-600 hover:text-[#09090b] dark:text-white/60 dark:hover:text-white"
+              }`}
+            >
+              30 días
+            </button>
+            <button
+              type="button"
+              onClick={() => setWindowDays(90)}
+              aria-pressed={windowDays === 90}
+              className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                windowDays === 90
+                  ? "bg-accent text-accent-foreground"
+                  : "text-zinc-600 hover:text-[#09090b] dark:text-white/60 dark:hover:text-white"
+              }`}
+            >
+              90 días
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-2 rounded-lg border border-black/10 bg-[#f6f6f3] px-3 py-1.5 font-mono text-xs font-semibold text-zinc-600 dark:border-white/10 dark:bg-[#14141a] dark:text-white/65">
+            <span className="size-2 rounded-full bg-accent" />
+            Seguimiento diario
+          </div>
         </div>
       </div>
-      
-      <div className="relative z-10 h-[320px] w-full">
-        <ResponsiveContainer height="100%" width="100%">
-          <LineChart data={chartData} margin={{ bottom: 0, left: 10, right: 10, top: 10 }}>
-            <CartesianGrid stroke={isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)"} strokeDasharray="3 3" vertical={false} />
-            <XAxis 
-              axisLine={false}
-              dataKey="time" 
-              minTickGap={30}
-              stroke={isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)"}
-              tick={{ fill: isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.5)", fontFamily: "monospace", fontSize: 11 }} 
-              tickFormatter={fmtDate}
-              tickLine={false}
-            />
-            <YAxis 
-              axisLine={false}
-              domain={['auto', 'auto']}
-              stroke={isDark ? "rgba(255,255,255,0.3)" : "rgba(0,0,0,0.3)"}
-              tick={{ fill: isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.5)", fontFamily: "monospace", fontSize: 11 }}
-              tickFormatter={formatPrice}
-              tickLine={false}
-              width={85}
-            />
-            <Tooltip content={<CustomTooltip hiddenStores={hiddenStores} />} />
-            {activeStores.map((line, i) => {
-              const isHidden = !!hiddenStores[line.storeName];
-              return (
-                <Line
-                  activeDot={{ fill: "#C0FF00", r: 6, strokeWidth: 0 }}
-                  connectNulls
-                  dataKey={line.storeName}
-                  dot={{ fill: isDark ? "#18181b" : "#ffffff", r: 4, strokeWidth: 2 }}
-                  hide={isHidden}
-                  key={line.storeName}
-                  stroke={COLORS[i % COLORS.length]}
-                  strokeWidth={3}
-                  type="stepAfter"
+
+      {hasSufficientData ? (
+        <>
+          <div className="h-[320px] w-full">
+            <ResponsiveContainer height="100%" width="100%">
+              <LineChart data={chartData} margin={{ bottom: 0, left: 10, right: 28, top: 10 }}>
+                <CartesianGrid stroke={isDark ? "rgba(255,255,255,0.08)" : "rgba(9,9,11,0.08)"} strokeDasharray="3 3" vertical={false} />
+                <XAxis
+                  axisLine={false}
+                  dataKey="time"
+                  domain={[windowStart, now]}
+                  minTickGap={30}
+                  scale="time"
+                  stroke={isDark ? "rgba(255,255,255,0.3)" : "rgba(9,9,11,0.3)"}
+                  tick={{ fill: isDark ? "rgba(255,255,255,0.5)" : "rgba(9,9,11,0.55)", fontFamily: "monospace", fontSize: 11 }}
+                  tickFormatter={fmtDate}
+                  tickLine={false}
+                  type="number"
                 />
-              );
-            })}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Interactive Legend & Store Visibility Toggles */}
-      <div className="relative z-10 mt-6 pt-5 border-t border-slate-200 dark:border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-white/40">
-            Filtro de Growshops:
-          </span>
-          <span className="text-[11px] font-mono text-slate-400 dark:text-white/30 hidden sm:inline">
-            (Haz clic para activar/desactivar en el gráfico)
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-          {activeStores.map((store, i) => {
-            const isHidden = !!hiddenStores[store.storeName];
-            const color = COLORS[i % COLORS.length];
-
-            return (
-              <button
-                className={`group flex items-center gap-2 rounded-xl px-3 py-1.5 font-bold transition-all duration-200 border cursor-pointer select-none active:scale-95 ${
-                  isHidden
-                    ? "bg-slate-100 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-400 dark:text-white/30 line-through"
-                    : "bg-white dark:bg-white/10 border-slate-300 dark:border-white/20 text-slate-900 dark:text-white shadow-sm hover:border-slate-400 dark:hover:border-white/40"
-                }`}
-                key={store.storeName}
-                onClick={() => toggleStore(store.storeName)}
-                type="button"
-              >
-                <span
-                  className={`size-2.5 rounded-full transition-transform ${isHidden ? "scale-75 opacity-30" : "scale-100 shadow-sm"}`}
-                  style={{ backgroundColor: color }}
+                <YAxis
+                  axisLine={false}
+                  domain={["auto", "auto"]}
+                  stroke={isDark ? "rgba(255,255,255,0.3)" : "rgba(9,9,11,0.3)"}
+                  tick={{ fill: isDark ? "rgba(255,255,255,0.5)" : "rgba(9,9,11,0.55)", fontFamily: "monospace", fontSize: 11 }}
+                  tickFormatter={formatPrice}
+                  tickLine={false}
+                  width={85}
                 />
-                <span>{store.storeName}</span>
-                <span className="text-[10px] font-black text-slate-500 dark:text-white/50">
-                  {isHidden ? "Off" : formatPrice(store.currentPrice)}
-                </span>
-              </button>
-            );
-          })}
+                <Tooltip content={<CustomTooltip hiddenStores={hiddenStores} />} />
+                {activeStores.map((line, i) => {
+                  const isHidden = !!hiddenStores[line.storeName];
+                  return (
+                    <Line
+                      activeDot={{ fill: isDark ? "#86B874" : "#4A7C3F", r: 6, strokeWidth: 0 }}
+                      connectNulls={false}
+                      dataKey={line.storeName}
+                      dot={{ fill: isDark ? "#0c0c10" : "#ffffff", r: 4, strokeWidth: 2 }}
+                      hide={isHidden}
+                      isAnimationActive={false}
+                      key={line.storeName}
+                      stroke={palette[i % palette.length]}
+                      strokeWidth={2.5}
+                      type="stepAfter"
+                    />
+                  );
+                })}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Interactive Legend & Store Visibility Toggles */}
+          <div className="mt-6 flex flex-col justify-between gap-3 border-t border-black/8 pt-5 sm:flex-row sm:items-center dark:border-white/8">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-zinc-600 dark:text-white/50">
+                Tiendas en gráfico:
+              </span>
+              <span className="hidden text-xs text-zinc-400 sm:inline dark:text-white/35">
+                (pulsa para ocultar o mostrar)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+              {activeStores.map((store, i) => {
+                const isHidden = !!hiddenStores[store.storeName];
+                const color = palette[i % palette.length];
+
+                return (
+                  <button
+                    className={`flex cursor-pointer select-none items-center gap-2 rounded-xl border px-3 py-1.5 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                      isHidden
+                        ? "border-black/8 bg-[#f6f6f3] text-zinc-400 line-through dark:border-white/8 dark:bg-[#14141a] dark:text-white/30"
+                        : "border-black/12 bg-white text-[#09090b] hover:border-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white dark:hover:border-accent"
+                    }`}
+                    key={store.storeName}
+                    onClick={() => toggleStore(store.storeName)}
+                    type="button"
+                    aria-pressed={!isHidden}
+                  >
+                    <span
+                      className={`size-2.5 rounded-full ${isHidden ? "opacity-30" : ""}`}
+                      style={{ backgroundColor: color }}
+                    />
+                    <span>{store.storeName}</span>
+                    <span className="text-[11px] text-zinc-500 dark:text-white/50">
+                      {isHidden ? "Off" : formatPrice(store.currentPrice)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-black/15 bg-[#f6f6f3] px-4 py-12 text-center dark:border-white/12 dark:bg-[#14141a]">
+          <p className="text-sm font-semibold text-zinc-700 dark:text-white/75">
+            Datos insuficientes para mostrar la evolución de precios en esta ventana.
+          </p>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-white/45">
+            SoloWeed registra precios al detectar cambios en los growshops monitoreados.
+          </p>
         </div>
-      </div>
+      )}
     </div>
   );
 }

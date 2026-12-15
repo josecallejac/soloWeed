@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { load } from "cheerio";
 import { decodeHtmlEntities } from "../src/lib/format";
 import { BRAND_ALIASES, KNOWN_BRAND_PHRASES } from "../src/lib/matching-constants";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../src/lib/prisma";
 
 export type StoreConfig = {
@@ -877,6 +878,48 @@ function createFetchContext(): FetchContext {
   return { cache: new Map(), requests: 0, cacheHits: 0, requestErrors: 0, requestMs: 0 };
 }
 
+async function fetchUncachedText(context: FetchContext, url: string) {
+  const startedAt = Date.now();
+  context.requests += 1;
+  try {
+    return await fetchText(url);
+  } catch (error) {
+    context.requestErrors += 1;
+    throw error;
+  } finally {
+    context.requestMs += Date.now() - startedAt;
+  }
+}
+
+export function evaluateStoreRunOk(stats: {
+  processedPages: number;
+  saved: number;
+  gone: number;
+  failed: number;
+}) {
+  if (stats.processedPages <= 0) return true;
+  if (stats.saved === 0 && stats.gone === 0 && stats.failed > 0) return false;
+  if (stats.processedPages >= 10 && stats.failed / stats.processedPages >= 0.8) return false;
+  return true;
+}
+
+export function mergeRefreshedOffers(
+  variantOffers: ScrapedOffer[],
+  baseOffers: ScrapedOffer[] | null | undefined,
+  refreshOfferUrls: Set<string>,
+): ScrapedOffer[] {
+  const byUrl = new Map<string, ScrapedOffer>();
+  for (const offer of variantOffers) {
+    if (refreshOfferUrls.has(offer.url)) byUrl.set(offer.url, offer);
+  }
+  for (const offer of baseOffers ?? []) {
+    if (refreshOfferUrls.has(offer.url) && !byUrl.has(offer.url)) {
+      byUrl.set(offer.url, offer);
+    }
+  }
+  return [...byUrl.values()];
+}
+
 async function fetchCachedText(context: FetchContext, url: string) {
   const key = normalizeUrl(url, url) ?? url;
   const cached = context.cache.get(key);
@@ -976,6 +1019,9 @@ async function processStore(storeConfig: StoreConfig, mode: ScrapeMode): Promise
     await collectCandidateUrls(storeConfig, fetchContext),
     store.id,
   );
+  // Liberar el HTML de descubrimiento (sitemaps y listados con resultsPerPage=9999999)
+  // antes de recorrer fichas de producto para evitar retener cientos de MB en heap.
+  fetchContext.cache.clear();
   console.log(`${storeConfig.name}: ${candidates.length} candidate URLs.`);
 
   const works = mode === "weekly"
@@ -1011,7 +1057,7 @@ async function processStore(storeConfig: StoreConfig, mode: ScrapeMode): Promise
     await delay(REQUEST_DELAY_MS);
 
     try {
-      const html = await fetchCachedText(fetchContext, work.pageUrl);
+      const html = await fetchUncachedText(fetchContext, work.pageUrl);
       const offers = extractOffer(html, work.pageUrl);
 
       if (!offers || offers.length === 0) {
@@ -1030,7 +1076,7 @@ async function processStore(storeConfig: StoreConfig, mode: ScrapeMode): Promise
 
       if (!work.discover && work.refreshOfferUrls.has(work.pageUrl) && !offers.some((offer) => offer.url === work.pageUrl)) {
         const baseOnly = extractOffer(html, work.pageUrl, { includeVariants: false });
-        selectedOffers = baseOnly?.filter((offer) => work.refreshOfferUrls.has(offer.url)) ?? selectedOffers;
+        selectedOffers = mergeRefreshedOffers(selectedOffers, baseOnly, work.refreshOfferUrls);
       }
 
       if (CATEGORY_FILTER.size > 0) {
@@ -1073,8 +1119,10 @@ async function processStore(storeConfig: StoreConfig, mode: ScrapeMode): Promise
       `gone=${gone}, elapsed_ms=${Date.now() - startedAt}.`,
   );
 
+  const storeOk = evaluateStoreRunOk({ processedPages, saved, gone, failed });
+
   return {
-    ok: true,
+    ok: storeOk,
     store: storeConfig.name,
     candidates: candidates.length,
     processedPages,
@@ -1357,8 +1405,8 @@ async function reclassifyExistingOffers(storeId: number) {
 
     const categoryToSave = offer.product?.category ?? category;
 
-    const targetBrand = brand ?? null;
-    const targetBrandKey = brandKey ?? null;
+    const targetBrand = brand ?? currentBrand;
+    const targetBrandKey = brandKey ?? currentBrandKey;
 
     if (categoryToSave === offer.category && targetBrand === currentBrand && targetBrandKey === currentBrandKey) {
       continue;
@@ -1373,9 +1421,10 @@ async function reclassifyExistingOffers(storeId: number) {
     });
   }
 
-  if (repairs.length > 0) {
+  for (let offset = 0; offset < repairs.length; offset += SAVE_BATCH_SIZE) {
+    const chunk = repairs.slice(offset, offset + SAVE_BATCH_SIZE);
     await prisma.$transaction(
-      repairs.map((repair) => prisma.offer.update({
+      chunk.map((repair) => prisma.offer.update({
         where: { id: repair.id },
         data: {
           category: repair.category,
@@ -2095,150 +2144,211 @@ function extractIdentifiers(html: string, product: Record<string, unknown> | nul
   return { sku: sku || undefined, ean: ean || undefined };
 }
 
-export async function saveOffers(storeId: number, offers: ScrapedOffer[]) {
+export type ScrapePersistenceClient = {
+  $transaction: <T>(
+    action: (tx: Prisma.TransactionClient) => Promise<T>,
+    options?: {
+      isolationLevel?: Prisma.TransactionIsolationLevel;
+      maxWait?: number;
+      timeout?: number;
+    },
+  ) => Promise<T>;
+};
+
+export function isSerializationConflict(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+    return true;
+  }
+  if (typeof error === "object" && error !== null && (error as { code?: string }).code === "P2034") {
+    return true;
+  }
+  return false;
+}
+
+export async function runSerializableTransaction<T>(
+  db: ScrapePersistenceClient,
+  callback: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await db.$transaction(callback, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 10000,
+        timeout: 60000,
+      });
+    } catch (error) {
+      if (!isSerializationConflict(error) || attempt === 2) {
+        throw error;
+      }
+      await delay(50 * (attempt + 1));
+    }
+  }
+
+  throw new Error("No se pudo completar la transaccion serializable tras 3 intentos");
+}
+
+export async function saveOffers(
+  storeId: number,
+  offers: ScrapedOffer[],
+  db: ScrapePersistenceClient = prisma,
+): Promise<void> {
   const uniqueOffers = [...new Map(offers.map((offer) => [offer.url, offer])).values()];
   if (uniqueOffers.length === 0) {
     return;
   }
 
-  const existing = await prisma.offer.findMany({
-    where: { url: { in: uniqueOffers.map((offer) => offer.url) } },
-    include: {
-      product: { select: { category: true } },
-      histories: {
-        orderBy: { recordedAt: "desc" },
-        take: 1,
-      },
-    },
-  });
-  const existingByUrl = new Map(existing.map((offer) => [offer.url, offer]));
-  const observedAt = new Date();
-
-  const upserts = uniqueOffers.map((offer) => {
-    const current = existingByUrl.get(offer.url);
-    const categoryToSave = current?.product?.category ?? offer.category;
-    const originalPrice = offer.originalPrice ?? null;
-
-    return prisma.offer.upsert({
-      where: { url: offer.url },
-      update: {
-        storeId,
-        sourceId: offer.sourceId,
-        sku: offer.sku,
-        ean: offer.ean,
-        title: offer.title,
-        normalizedTitle: offer.normalizedTitle,
-        brand: offer.brand,
-        brandKey: offer.brandKey ?? null,
-        category: categoryToSave,
-        sourceCategory: offer.sourceCategory,
-        description: offer.description,
-        imageUrl: offer.imageUrl,
-        price: offer.price,
-        originalPrice,
-        currency: offer.currency,
-        inStock: offer.inStock,
-        availability: offer.availability,
-        lastSeenAt: observedAt,
-      },
-      create: {
-        storeId,
-        productId: null,
-        url: offer.url,
-        sourceId: offer.sourceId,
-        sku: offer.sku,
-        ean: offer.ean,
-        title: offer.title,
-        normalizedTitle: offer.normalizedTitle,
-        brand: offer.brand,
-        brandKey: offer.brandKey ?? null,
-        category: categoryToSave,
-        sourceCategory: offer.sourceCategory,
-        description: offer.description,
-        imageUrl: offer.imageUrl,
-        price: offer.price,
-        originalPrice,
-        currency: offer.currency,
-        inStock: offer.inStock,
-        availability: offer.availability,
-        lastSeenAt: observedAt,
+  await runSerializableTransaction(db, async (tx) => {
+    const existing = await tx.offer.findMany({
+      where: { url: { in: uniqueOffers.map((offer) => offer.url) } },
+      include: {
+        product: { select: { category: true } },
+        histories: {
+          orderBy: { recordedAt: "desc" },
+          take: 1,
+        },
       },
     });
-  });
+    const existingByUrl = new Map(existing.map((offer) => [offer.url, offer]));
+    const observedAt = new Date();
 
-  const saved = await prisma.$transaction(upserts);
-  const savedByUrl = new Map(saved.map((offer) => [offer.url, offer]));
-  const historyRows = uniqueOffers.flatMap((offer) => {
-    const current = existingByUrl.get(offer.url);
-    const latest = current?.histories[0];
-    const originalPrice = offer.originalPrice ?? null;
-    const changed =
-      !latest ||
-      latest.price !== offer.price ||
-      (latest.originalPrice ?? null) !== originalPrice ||
-      latest.inStock !== offer.inStock;
+    const savedOffers: Array<{ id: number; url: string }> = [];
+    for (const offer of uniqueOffers) {
+      const current = existingByUrl.get(offer.url);
+      const categoryToSave = current?.product?.category ?? offer.category;
+      const originalPrice = offer.originalPrice ?? null;
 
-    if (!changed) {
-      return [];
-    }
-
-    const savedOffer = savedByUrl.get(offer.url);
-    return savedOffer
-      ? [{
-          offerId: savedOffer.id,
+      const saved = await tx.offer.upsert({
+        where: { url: offer.url },
+        update: {
+          storeId,
+          sourceId: offer.sourceId,
+          sku: offer.sku,
+          ean: offer.ean,
+          title: offer.title,
+          normalizedTitle: offer.normalizedTitle,
+          brand: offer.brand ?? current?.brand ?? null,
+          brandKey: offer.brandKey ?? current?.brandKey ?? null,
+          category: categoryToSave,
+          sourceCategory: offer.sourceCategory,
+          description: offer.description,
+          imageUrl: offer.imageUrl,
           price: offer.price,
           originalPrice,
+          currency: offer.currency,
           inStock: offer.inStock,
-        }]
-      : [];
+          availability: offer.availability,
+          lastSeenAt: observedAt,
+        },
+        create: {
+          storeId,
+          productId: null,
+          url: offer.url,
+          sourceId: offer.sourceId,
+          sku: offer.sku,
+          ean: offer.ean,
+          title: offer.title,
+          normalizedTitle: offer.normalizedTitle,
+          brand: offer.brand ?? current?.brand ?? null,
+          brandKey: offer.brandKey ?? current?.brandKey ?? null,
+          category: categoryToSave,
+          sourceCategory: offer.sourceCategory,
+          description: offer.description,
+          imageUrl: offer.imageUrl,
+          price: offer.price,
+          originalPrice,
+          currency: offer.currency,
+          inStock: offer.inStock,
+          availability: offer.availability,
+          lastSeenAt: observedAt,
+        },
+      });
+      savedOffers.push(saved);
+    }
+
+    const savedByUrl = new Map(savedOffers.map((offer) => [offer.url, offer]));
+    const historyRows = uniqueOffers.flatMap((offer) => {
+      const current = existingByUrl.get(offer.url);
+      const latest = current?.histories[0];
+      const originalPrice = offer.originalPrice ?? null;
+      const changed =
+        !latest ||
+        latest.price !== offer.price ||
+        (latest.originalPrice ?? null) !== originalPrice ||
+        latest.inStock !== offer.inStock;
+
+      if (!changed) {
+        return [];
+      }
+
+      const savedOffer = savedByUrl.get(offer.url);
+      return savedOffer
+        ? [
+            {
+              offerId: savedOffer.id,
+              price: offer.price,
+              originalPrice,
+              inStock: offer.inStock,
+            },
+          ]
+        : [];
+    });
+
+    if (historyRows.length > 0) {
+      await tx.priceHistory.createMany({ data: historyRows });
+    }
   });
-
-  if (historyRows.length > 0) {
-    await prisma.priceHistory.createMany({ data: historyRows });
-  }
 }
 
-export async function saveOffer(storeId: number, offer: ScrapedOffer) {
-  await saveOffers(storeId, [offer]);
+export async function saveOffer(
+  storeId: number,
+  offer: ScrapedOffer,
+  db: ScrapePersistenceClient = prisma,
+): Promise<void> {
+  await saveOffers(storeId, [offer], db);
 }
 
-export async function markOffersOutOfStock(offerIds: number[]) {
+export async function markOffersOutOfStock(
+  offerIds: number[],
+  db: ScrapePersistenceClient = prisma,
+): Promise<number> {
   const uniqueIds = [...new Set(offerIds)];
   if (uniqueIds.length === 0) {
     return 0;
   }
 
-  const offers = await prisma.offer.findMany({
-    where: { id: { in: uniqueIds } },
-    include: {
-      histories: {
-        orderBy: { recordedAt: "desc" },
-        take: 1,
+  return runSerializableTransaction(db, async (tx) => {
+    const offers = await tx.offer.findMany({
+      where: { id: { in: uniqueIds } },
+      include: {
+        histories: {
+          orderBy: { recordedAt: "desc" },
+          take: 1,
+        },
       },
-    },
+    });
+    const active = offers.filter((offer) => offer.inStock);
+    const observedAt = new Date();
+    await tx.offer.updateMany({
+      where: { id: { in: uniqueIds } },
+      data: { inStock: false, lastSeenAt: observedAt },
+    });
+
+    if (active.length === 0) return 0;
+
+    const historyRows = active
+      .filter((offer) => !offer.histories[0] || offer.histories[0].inStock)
+      .map((offer) => ({
+        offerId: offer.id,
+        price: offer.price,
+        originalPrice: offer.originalPrice,
+        inStock: false,
+      }));
+    if (historyRows.length > 0) {
+      await tx.priceHistory.createMany({ data: historyRows });
+    }
+
+    return active.length;
   });
-  const active = offers.filter((offer) => offer.inStock);
-  if (active.length === 0) {
-    return 0;
-  }
-
-  await prisma.$transaction(
-    active.map((offer) => prisma.offer.update({ where: { id: offer.id }, data: { inStock: false } })),
-  );
-
-  const historyRows = active
-    .filter((offer) => !offer.histories[0] || offer.histories[0].inStock)
-    .map((offer) => ({
-      offerId: offer.id,
-      price: offer.price,
-      originalPrice: offer.originalPrice,
-      inStock: false,
-    }));
-  if (historyRows.length > 0) {
-    await prisma.priceHistory.createMany({ data: historyRows });
-  }
-
-  return active.length;
 }
 
 function extractJsonLdProduct($: ReturnType<typeof load>): Record<string, unknown> | null {
@@ -2672,27 +2782,67 @@ function hasProductLikeMetaPath(path: string) {
   return CANDIDATE_KEYWORDS.some((keyword) => path.includes(keyword.replace(/\s+/g, "-")));
 }
 
-export async function fetchText(url: string) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+export function isRetryableHttpStatus(status: number) {
+  return status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599);
+}
 
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "user-agent": "SoloWeedBot/0.1 (+https://soloweed.store; price comparison)",
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
+export async function fetchText(
+  url: string,
+  options?: {
+    maxAttempts?: number;
+    baseDelayMs?: number;
+    fetchImpl?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
+  },
+) {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
+  const baseDelayMs = options?.baseDelayMs ?? 300;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const sleep = options?.sleep ?? delay;
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetchImpl(url, {
+        signal: controller.signal,
+        headers: {
+          "user-agent": "SoloWeedBot/0.1 (+https://soloweed.store; price comparison)",
+          accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      });
+
+      if (!response.ok) {
+        const httpError = new Error(`HTTP ${response.status}`);
+        if (attempt < maxAttempts && isRetryableHttpStatus(response.status)) {
+          lastError = httpError;
+          await sleep(baseDelayMs * attempt);
+          continue;
+        }
+        throw httpError;
+      }
+
+      return await response.text();
+    } catch (error) {
+      lastError = error;
+      const message = getErrorMessage(error);
+      const nonRetryableHttp = /^HTTP (\d{3})$/.exec(message);
+      if (nonRetryableHttp && !isRetryableHttpStatus(Number(nonRetryableHttp[1]))) {
+        throw error;
+      }
+      if (attempt >= maxAttempts) {
+        throw error;
+      }
+      await sleep(baseDelayMs * attempt);
+    } finally {
+      clearTimeout(timeout);
     }
-
-    return await response.text();
-  } finally {
-    clearTimeout(timeout);
   }
+
+  throw lastError instanceof Error ? lastError : new Error(getErrorMessage(lastError));
 }
 
 function normalizeUrl(value: string | undefined | null, baseUrl: string) {
@@ -2749,119 +2899,6 @@ function parsePrice(value: unknown) {
 function extractDatalayerPrice(html: string) {
   const match = html.match(/["']price["']\s*:\s*["']?(\d{3,})/i);
   return match ? Number(match[1]) : undefined;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function buildProductSlug(offer: ScrapedOffer) {
-  return slugify(buildProductSlugKey(offer));
-}
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function buildProductKey(offer: ScrapedOffer) {
-  const brand = normalizeForSearch(offer.brand ?? "");
-  let value = normalizeForSearch(offer.title);
-
-  if (brand) {
-    value = value.replace(new RegExp(`\\b${escapeRegex(brand)}\\b`, "g"), " ");
-  }
-
-  value = value
-    .replace(/\b1\s*(?:u|un|und|ud)\b-?/g, " ")
-    .replace(/\b(color a eleccion|a eleccion|unidad|unidades|nuevo|new|oficial)\b/g, " ")
-    .replace(/\b(de|del|la|el|los|las|para|con|y|en|the)\b/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return `${offer.category}:${brand}:${value}`.slice(0, 180);
-}
-
-function buildProductSlugKey(offer: ScrapedOffer) {
-  const brand = normalizeForSearch(offer.brand ?? "");
-  const categoryTokens = new Set(tokenizeSlugText(offer.category));
-  const brandTokens = new Set([
-    ...tokenizeSlugText(brand),
-    ...tokenizeSlugText(getBrandKey(`${offer.brand ?? ""} ${offer.title}`) ?? ""),
-  ]);
-  const value = normalizeForSearch(offer.title)
-    .replace(/&quot;/g, " ")
-    .replace(/\s*\|\s*piranha\s*$/i, " ")
-    .replace(/\s*[-–]\s*gb the green brand\s*$/i, " ")
-    .replace(/\s*[-–]\s*grow\s*barato\s*chile\s*$/i, " ")
-    .replace(/\b\d+(?:[.,]\d+)?\s*x\s*\d+(?:[.,]\d+)?\s*(?:cm|mm)\b/g, " ")
-    .replace(/\b\d+(?:[.,]\d+)?\s*(?:cm|mm|ml|cc|oz|gr|g|mah)\b/g, " ")
-    .replace(/\b(?:color|diseno|diseño)\s+(?:a\s+eleccion|aleatorio)\b/g, " ")
-    .replace(/\b(?:a\s+eleccion|unidad|unidades|nuevo|new|oficial|growbaratochile)\b/g, " ");
-  let tokens = tokenizeSlugText(value).filter(
-    (token) =>
-      !brandTokens.has(token) &&
-      !categoryTokens.has(token) &&
-      !PRODUCT_SLUG_STOP_WORDS.has(token) &&
-      !/^\d+$/.test(token),
-  );
-  const productTypeTokens = tokens.filter((token) => PRODUCT_TYPE_SLUG_TOKENS.has(token));
-
-  tokens = tokens.filter((token) => !PRODUCT_TYPE_SLUG_TOKENS.has(token));
-
-  if (tokens.length === 0 && productTypeTokens.length === 0) {
-    tokens = tokenizeSlugText(value).filter((token) => !PRODUCT_SLUG_STOP_WORDS.has(token));
-  }
-
-  return [...tokens, ...productTypeTokens].join(" ");
-}
-
-const PRODUCT_TYPE_SLUG_TOKENS = new Set([
-  "bandeja",
-  "bong",
-  "cenicero",
-  "encendedor",
-  "filtro",
-  "moledor",
-  "pipa",
-  "rig",
-  "soplete",
-  "vaporizador",
-]);
-
-const PRODUCT_SLUG_STOP_WORDS = new Set([
-  "a",
-  "alta",
-  "antiadherente",
-  "calidad",
-  "cannabis",
-  "chile",
-  "color",
-  "con",
-  "de",
-  "del",
-  "desmontar",
-  "diseno",
-  "diseño",
-  "el",
-  "en",
-  "facil",
-  "friendly",
-  "friendlygrow",
-  "fumado",
-  "fumar",
-  "gb",
-  "gran",
-  "green",
-  "hierba",
-  "la",
-  "las",
-  "los",
-  "marihuana",
-  "material",
-  "para",
-  "piranha",
-  "resistente",
-  "the",
-  "una",
-  "y",
-]);
-
-function tokenizeSlugText(value: string) {
-  return normalizeForSearch(value).split(/[\s/-]+/).filter(Boolean);
 }
 
 function slugify(value: string) {

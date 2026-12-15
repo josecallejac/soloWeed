@@ -94,7 +94,7 @@ Trampas medidas el 21 jul 2026, tenerlas en cuenta antes de creerle a un numero:
 - No crear una oferta dudosa si la pagina no tiene precio util, stock interpretable o senales suficientes de producto.
 - Solo crear excepciones cuando exista regla explicita para esa tienda.
 - `PriceHistory` solo se agrega cuando cambia precio, precio original o stock.
-- No editar `prisma/dev.db` manualmente para corregir scraping; usa scripts, migraciones o el propio scraper.
+- No editar respaldos históricos (`prisma/*.db`) ni alterar la base PostgreSQL manualmente para corregir scraping; usa scripts, migraciones o el propio scraper.
 
 ## Validacion Recomendada
 

@@ -3,8 +3,11 @@ import { logout } from "./actions";
 export function LogoutButton() {
   return (
     <form action={logout}>
-      <button className="rounded-full border border-[#f8f4df]/25 px-4 py-2 text-xs font-black uppercase tracking-[0.16em] text-[#f8f4df] transition hover:border-[#bddf57] hover:text-[#bddf57]">
-        Cerrar sesion
+      <button
+        className="rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white/85 transition-colors hover:border-[#74A662] hover:text-[#86B874] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#74A662]"
+        type="submit"
+      >
+        Cerrar sesión
       </button>
     </form>
   );

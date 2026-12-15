@@ -6,11 +6,17 @@
 set -Eeuo pipefail
 IFS=$'\n\t'
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 BASE_URL="${RELEASE_VERIFY_BASE_URL:-${BASE_URL:-https://soloweed.store}}"
 HEALTH_URL="${RELEASE_VERIFY_HEALTH_URL:-$BASE_URL/api/health}"
 SITEMAP_URL="${RELEASE_VERIFY_SITEMAP_URL:-$BASE_URL/sitemap.xml}"
+MANIFEST_URL="${RELEASE_VERIFY_MANIFEST_URL:-$BASE_URL/manifest.webmanifest}"
+SERVICE_WORKER_URL="${RELEASE_VERIFY_SERVICE_WORKER_URL:-$BASE_URL/sw.js}"
+PUSH_STATUS_URL="${RELEASE_VERIFY_PUSH_STATUS_URL:-$BASE_URL/api/alertas/push}"
 EXPECTED_RELEASE_SHA="${EXPECTED_RELEASE_SHA:-}"
 EXPECTED_LOOKUP_IDS="${RELEASE_EXPECTED_LOOKUP_IDS:-50}"
+REQUIRE_PUSH="${RELEASE_REQUIRE_PUSH:-0}"
 
 die() {
   printf 'ERROR: %s\n' "$1" >&2
@@ -21,6 +27,7 @@ command -v curl >/dev/null 2>&1 || die "curl no esta instalado"
 command -v node >/dev/null 2>&1 || die "node no esta instalado"
 [[ "$EXPECTED_LOOKUP_IDS" =~ ^[1-9][0-9]*$ ]] || die "RELEASE_EXPECTED_LOOKUP_IDS debe ser un entero positivo"
 [[ "$BASE_URL" =~ ^https?:// ]] || die "RELEASE_VERIFY_BASE_URL debe ser una URL http(s)"
+[[ "$REQUIRE_PUSH" == "0" || "$REQUIRE_PUSH" == "1" ]] || die "RELEASE_REQUIRE_PUSH debe ser 0 o 1"
 
 BASE_URL="${BASE_URL%/}"
 TMP_DIR="$(mktemp -d)"
@@ -72,6 +79,56 @@ console.log(`Health OK: ${actualSha} (${payload.release.builtAt})`);
 NODE
 
 fetch_to_file "$SITEMAP_URL" "$sitemap_body"
+manifest_body="$TMP_DIR/manifest.json"
+service_worker_body="$TMP_DIR/sw.js"
+fetch_to_file "$MANIFEST_URL" "$manifest_body"
+fetch_to_file "$SERVICE_WORKER_URL" "$service_worker_body"
+node - "$manifest_body" "$service_worker_body" <<'NODE'
+const fs = require("node:fs");
+
+let manifest;
+try {
+  manifest = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+} catch {
+  console.error("manifest.webmanifest no devolvio JSON valido");
+  process.exit(1);
+}
+if (manifest.display !== "standalone" || manifest.start_url !== "/" || manifest.scope !== "/" || !Array.isArray(manifest.icons) || manifest.icons.length < 2) {
+  console.error("manifest.webmanifest no declara una PWA instalable");
+  process.exit(1);
+}
+const worker = fs.readFileSync(process.argv[3], "utf8");
+if (!worker.includes("addEventListener(\"push\"") || !worker.includes("notificationclick")) {
+  console.error("sw.js no contiene los manejadores push esperados");
+  process.exit(1);
+}
+console.log("PWA manifest y service worker OK");
+NODE
+
+if [[ "$REQUIRE_PUSH" == "1" ]]; then
+  push_body="$TMP_DIR/push-status.json"
+  fetch_to_file "$PUSH_STATUS_URL" "$push_body"
+  node - "$push_body" <<'NODE'
+const fs = require("node:fs");
+let payload;
+try { payload = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch {
+  console.error("/api/alertas/push no devolvio JSON valido");
+  process.exit(1);
+}
+if (payload.available !== true || typeof payload.publicKey !== "string" || payload.publicKey.length < 40) {
+  console.error("Web Push no esta configurado en la release");
+  process.exit(1);
+}
+console.log("Web Push API OK");
+NODE
+  if [[ -d "$SCRIPT_DIR/systemd" ]]; then
+    for unit in soloweed-price-alerts.service soloweed-price-alerts.timer soloweed-price-alerts-retry.service soloweed-price-alerts-retry.timer; do
+      [[ -f "$SCRIPT_DIR/systemd/$unit" ]] || die "Falta plantilla systemd: $unit"
+    done
+    printf 'Plantillas systemd para Web Push y reintentos OK\n'
+  fi
+fi
+
 landing_urls_file="$TMP_DIR/landing-urls.txt"
 node - "$sitemap_body" "$BASE_URL" > "$landing_urls_file" <<'NODE'
 const fs = require("node:fs");

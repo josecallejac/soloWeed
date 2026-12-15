@@ -1,14 +1,16 @@
 import { prisma } from "./prisma";
 import { DEFAULT_CATALOG_FRESHNESS_HOURS } from "./catalog-freshness";
+import {
+  buildCatalogFreshnessCoverage,
+  parseCatalogMinFreshPercent,
+  type CatalogFreshness,
+  type StoreFreshnessAggregate,
+} from "./catalog-freshness-coverage";
+
+export type { CatalogFreshness } from "./catalog-freshness-coverage";
 
 type DatabaseProbe = () => Promise<unknown>;
-type FreshnessProbe = (cutoff: Date) => Promise<CatalogFreshness>;
-
-export type CatalogFreshness = {
-  lastScrapeAt: Date | null;
-  staleStores: string[];
-  totalStores: number;
-};
+type FreshnessProbe = (cutoff: Date, minFreshPercent: number) => Promise<CatalogFreshness>;
 
 export type HealthStatus = {
   catalog: "empty" | "fresh" | "stale" | "unknown";
@@ -21,6 +23,7 @@ export type HealthStatus = {
     sha: string | null;
   };
   staleStores: string[];
+  coverage: CatalogFreshness["coverage"] | null;
 };
 
 export function getReleaseInfo() {
@@ -38,10 +41,11 @@ export async function getHealthStatus(
   now = new Date(),
 ): Promise<HealthStatus> {
   const freshnessHours = getCatalogFreshnessHours();
+  const minFreshPercent = parseCatalogMinFreshPercent(process.env.CATALOG_MIN_FRESH_PERCENT);
 
   try {
     await probe();
-    const freshness = await freshnessProbe(new Date(now.getTime() - freshnessHours * 60 * 60 * 1000));
+    const freshness = await freshnessProbe(new Date(now.getTime() - freshnessHours * 60 * 60 * 1000), minFreshPercent);
     const catalog = getCatalogStatus(freshness);
 
     return {
@@ -52,6 +56,7 @@ export async function getHealthStatus(
       lastScrapeAt: freshness.lastScrapeAt?.toISOString() ?? null,
       release: getReleaseInfo(),
       staleStores: freshness.staleStores,
+      coverage: freshness.coverage,
     };
   } catch {
     return {
@@ -62,35 +67,30 @@ export async function getHealthStatus(
       lastScrapeAt: null,
       release: getReleaseInfo(),
       staleStores: [],
+      coverage: null,
     };
   }
 }
 
-export async function getCatalogFreshness(cutoff: Date): Promise<CatalogFreshness> {
-  const stores = await prisma.store.findMany({
-    where: { enabled: true },
-    orderBy: { name: "asc" },
-    select: {
-      name: true,
-      offers: {
-        orderBy: { lastSeenAt: "desc" },
-        select: { lastSeenAt: true },
-        take: 1,
-      },
-    },
-  });
-  const latestTimestamps = stores.flatMap((store) => store.offers.map((offer) => offer.lastSeenAt));
-  const lastScrapeAt = latestTimestamps.length > 0
-    ? new Date(Math.max(...latestTimestamps.map((timestamp) => timestamp.getTime())))
-    : null;
-
-  return {
-    lastScrapeAt,
-    staleStores: stores
-      .filter((store) => !store.offers[0] || store.offers[0].lastSeenAt < cutoff)
-      .map((store) => store.name),
-    totalStores: stores.length,
-  };
+export async function getCatalogFreshness(
+  cutoff: Date,
+  minFreshPercent = parseCatalogMinFreshPercent(process.env.CATALOG_MIN_FRESH_PERCENT),
+): Promise<CatalogFreshness> {
+  // Aggregate at the database: no per-store queries or full Offer-table payload.
+  // The refresher works on curated offers; historical, unlinked rows do not
+  // represent the public catalog's freshness. Keep empty enabled stores visible.
+  const rows = await prisma.$queryRaw<StoreFreshnessAggregate[]>`
+    SELECT s."id" AS "storeId", s."name",
+      COUNT(o."id")::integer AS "totalOffers",
+      COUNT(o."id") FILTER (WHERE o."lastSeenAt" >= ${cutoff})::integer AS "freshOffers",
+      MAX(o."lastSeenAt") AS "lastSeenAt"
+    FROM "Store" s
+    LEFT JOIN "Offer" o ON o."storeId" = s."id" AND o."productId" IS NOT NULL
+    WHERE s."enabled" = true
+    GROUP BY s."id", s."name"
+    ORDER BY s."name", s."id"
+  `;
+  return buildCatalogFreshnessCoverage(rows, minFreshPercent);
 }
 
 export function getCatalogFreshnessHours() {
@@ -100,6 +100,6 @@ export function getCatalogFreshnessHours() {
 }
 
 function getCatalogStatus(freshness: CatalogFreshness): HealthStatus["catalog"] {
-  if (freshness.totalStores === 0 || freshness.lastScrapeAt === null) return "empty";
+  if (freshness.coverage.totalOffers === 0 || freshness.lastScrapeAt === null) return "empty";
   return freshness.staleStores.length > 0 ? "stale" : "fresh";
 }

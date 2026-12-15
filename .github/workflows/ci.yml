@@ -23,22 +23,24 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: soloweed
-          POSTGRES_PASSWORD: ci
-          POSTGRES_USER: soloweed
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: ci_admin
+          POSTGRES_USER: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U soloweed -d soloweed"
+          --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
     env:
       # URL sintácticamente válida y sin acceso a producción. El catálogo maneja
       # la BD no disponible durante build y las pruebas unitarias no la consultan.
-      DATABASE_URL: postgresql://soloweed:ci@127.0.0.1:5432/soloweed
+      DATABASE_URL: postgresql://soloweed_e2e:ci@127.0.0.1:5432/soloweed_e2e
       NEXT_PUBLIC_SITE_URL: http://localhost:3000
       NEXT_TELEMETRY_DISABLED: "1"
+      # CPU binaries are bundled; this QA job does not need optional CUDA downloads.
+      ONNXRUNTIME_NODE_INSTALL: "skip"
       SKIP_DATABASE_STATIC_PARAMS: "1"
       E2E_DATABASE: "1"
 
@@ -52,22 +54,70 @@ jobs:
 
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
-      - name: Validar scripts operativos Bash
+      - run: npm audit --audit-level=high
+      - name: Validar scripts operativos Bash (sintaxis, CRLF y shellcheck)
         run: |
-          bash -n scripts/ops/check-health.sh
-          bash -n scripts/ops/verify-release.sh
-          bash -n scripts/ops/notify-telegram.sh
-          bash -n scripts/ops/run-weekly-catalog-scheduled.sh
-          bash -n scripts/ops/run-backup-scheduled.sh
-          bash -n scripts/ops/install-systemd-user.sh
+          shopt -s nullglob
+          scripts=(deploy.sh scripts/deploy-webhook.sh scripts/ops/*.sh)
+          for s in "${scripts[@]}"; do
+            bash -n "$s"
+            if grep -q $'\r' "$s"; then
+              echo "ERROR: $s contiene finales de linea CRLF" >&2
+              exit 1
+            fi
+          done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning "${scripts[@]}"
+          fi
+      - name: Crear base y rol exclusivos de QA en el servicio efimero
+        env:
+          QA_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$QA_POSTGRES_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE soloweed_e2e LOGIN PASSWORD 'ci' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          CREATE DATABASE soloweed_e2e OWNER soloweed_e2e;
+          SQL
+      - run: npx tsx scripts/verify-e2e-database.ts
       - run: npx prisma migrate deploy
       - run: npx tsx scripts/seed-e2e.ts
         env:
           E2E_DATABASE: "1"
       - run: npm run lint
       - run: npm run test
+      - name: Verificar persistencia de scraping con PostgreSQL de QA
+        run: npx tsx --test tests/scrape-persistence.integration.test.ts
+        env:
+          SCRAPE_DB_TEST: "1"
+      - name: Verificar curacion con PostgreSQL de QA
+        run: npx tsx --test tests/curation-persistence.integration.test.ts
+        env:
+          CURATION_DB_TEST: "1"
+      - name: Verificar consultas SQL de catalogo con PostgreSQL de QA
+        run: npx tsx --test tests/catalog-query.postgres.ts
+        env:
+          CATALOG_QUERY_DB_TEST: "1"
+      - name: Verificar historial de precios con PostgreSQL de QA
+        run: npx tsx tests/price-history.postgres.ts
+        env:
+          PRICE_HISTORY_DB_TEST: "1"
+      - name: Verificar rate limit de login con PostgreSQL de QA
+        run: npx tsx tests/login-rate-limit.postgres.ts
+        env:
+          LOGIN_RATE_LIMIT_DB_TEST: "1"
       - run: npx tsc --noEmit --pretty false
       - run: npm run build
+      - name: Generar certificado TLS efimero para pruebas E2E en QA
+        run: |
+          KEY_PATH="$RUNNER_TEMP/qa-tls-key.pem"
+          CERT_PATH="$RUNNER_TEMP/qa-tls-cert.pem"
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -keyout "$KEY_PATH" \
+            -out "$CERT_PATH" \
+            -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          chmod 600 "$KEY_PATH" "$CERT_PATH"
+          echo "E2E_TLS_KEY_FILE=$KEY_PATH" >> "$GITHUB_ENV"
+          echo "E2E_TLS_CERT_FILE=$CERT_PATH" >> "$GITHUB_ENV"
       - run: npx playwright install --with-deps chromium
       - if: github.event_name == 'workflow_dispatch'
         run: npx playwright install --with-deps firefox webkit

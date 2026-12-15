@@ -20,15 +20,19 @@ import {
 // sin stock (nunca se eliminan ni desvinculan, ver reglas del proyecto).
 //
 // Env:
-//   REFRESH_STORES="astrogrowshop,fumetas"  filtra por slug de tienda
-//   REFRESH_LIMIT="20"                       limita paginas por tienda (validacion)
-//   REFRESH_STALE_HOURS="2"                  solo ofertas sin refrescar hace N horas (reanudar)
+//   REFRESH_STORES="astrogrowshop,fumetas"  filtra por slug de tienda (uso manual)
+//   REFRESH_LIMIT="20"                       limita paginas por tienda (uso manual)
+//   REFRESH_STALE_HOURS="2"                  solo ofertas sin refrescar hace N horas (uso manual)
+//
+// El runner diario de alertas usa PRICE_ALERT_REFRESH_* para no heredar por
+// accidente los limites del scrape/refresco general. Esas variables tienen
+// precedencia cuando ambos juegos estan presentes.
 //   SCRAPE_DELAY_MS="350"                    pausa entre requests
 
 const DELAY_MS = Number(process.env.SCRAPE_DELAY_MS ?? 350);
-const LIMIT_PER_STORE = Number(process.env.REFRESH_LIMIT ?? 0);
+const LIMIT_PER_STORE = Number(process.env.PRICE_ALERT_REFRESH_LIMIT ?? process.env.REFRESH_LIMIT ?? 0);
 const STORE_FILTER = new Set(
-  (process.env.REFRESH_STORES ?? "")
+  (process.env.PRICE_ALERT_REFRESH_STORES ?? process.env.REFRESH_STORES ?? "")
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
@@ -53,6 +57,10 @@ type RefreshStats = {
   gone: number;
   skipped: number;
   errors: number;
+};
+
+export type PriceRefreshOptions = {
+  productIds?: readonly number[];
 };
 
 function isSoftRedirect(html: string, pageUrl: string) {
@@ -145,11 +153,13 @@ async function refreshStorePages(storeSlug: string, pages: RefreshPage[]) {
   return stats;
 }
 
-export async function runPriceRefresh() {
-  const staleHours = Number(process.env.REFRESH_STALE_HOURS ?? 0);
+export async function runPriceRefresh(options: PriceRefreshOptions = {}) {
+  const staleHours = Number(process.env.PRICE_ALERT_REFRESH_STALE_HOURS ?? process.env.REFRESH_STALE_HOURS ?? 0);
+  const productIds = [...new Set((options.productIds ?? []).filter((id) => Number.isInteger(id) && id > 0))];
   const offers = await prisma.offer.findMany({
     where: {
-      productId: { not: null },
+      productId: productIds.length > 0 ? { in: productIds } : { not: null },
+      store: { enabled: true },
       ...(staleHours > 0
         ? { lastSeenAt: { lt: new Date(Date.now() - staleHours * 3600_000) } }
         : {}),
@@ -211,6 +221,7 @@ export async function runPriceRefresh() {
       `lotes=${stats.batches} desaparecidas=${stats.gone} ` +
       `sin-extraccion=${stats.skipped} errores=${stats.errors}`,
   );
+  return stats;
 }
 
 const isDirectRun = process.argv[1]

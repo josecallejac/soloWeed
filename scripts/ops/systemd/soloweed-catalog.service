@@ -1,6 +1,6 @@
 [Unit]
 Description=SoloWeed refresco semanal del catalogo
-After=network-online.target docker.service
+After=network-online.target
 Wants=network-online.target
 ConditionPathExists=__SOLOWEED_PROJECT_DIR__/.env
 

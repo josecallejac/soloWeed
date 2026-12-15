@@ -38,6 +38,18 @@ export function isPublicCatalogCategory(category: string): boolean {
   return !NON_PUBLIC_CATEGORY_SLUGS.has(catalogSegmentSlug(category));
 }
 
+const CATEGORY_DISPLAY_NAMES = new Map<string, string>([
+  ["accesorios-de-extraccion", "Accesorios de extracción"],
+]);
+
+/**
+ * Formats a database category key for Spanish UI display without altering
+ * underlying query keys or URL slugs.
+ */
+export function formatCategoryDisplayName(category: string): string {
+  return CATEGORY_DISPLAY_NAMES.get(catalogSegmentSlug(category)) ?? category;
+}
+
 export function findCategoryBySlug(categories: readonly CatalogCategoryLink[], slug: string) {
   const normalizedSlug = catalogSegmentSlug(safeDecodeURIComponent(slug));
   if (!normalizedSlug) return undefined;

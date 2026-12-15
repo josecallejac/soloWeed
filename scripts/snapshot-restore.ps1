@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Restores the project to a previous checkpoint.
 
@@ -52,7 +52,7 @@ $tagExists = git tag -l $Name
 if (-not $tagExists) {
     Write-Error "Git tag '$Name' not found. The backup file exists but the git tag is missing."
     if ($isPostgres) {
-        Write-Host "You can still restore the DB manually: npx tsx scripts/pg-snapshot.ts restore $Name" -ForegroundColor Yellow
+        Write-Host "You can still restore the DB manually: npx tsx scripts/pg-snapshot.ts restore $Name --confirm" -ForegroundColor Yellow
     } else {
         Write-Host "You can still restore the DB manually: Copy-Item backups\$Name.db $dbPath" -ForegroundColor Yellow
     }
@@ -92,7 +92,7 @@ if (-not $?) { Write-Error "Git checkout failed"; exit 1 }
 # Restore database
 if ($isPostgres) {
     Write-Host "Restoring Postgres from $backupFile (TRUNCATE + repoblado)..." -ForegroundColor Cyan
-    npx tsx scripts/pg-snapshot.ts restore $Name
+    npx tsx scripts/pg-snapshot.ts restore $Name --confirm
     if (-not $?) { Write-Error "pg-snapshot restore failed"; exit 1 }
 } else {
     Write-Host "Restoring database from $backupFile -> $dbPath..." -ForegroundColor Cyan

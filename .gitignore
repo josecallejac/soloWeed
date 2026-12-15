@@ -50,6 +50,7 @@ next-env.d.ts
 
 # local database
 /prisma/*.db
+/prisma/*.db.*
 /prisma/*.db-journal
 /prisma/*.db-shm
 /prisma/*.db-wal
@@ -71,6 +72,7 @@ next-env.d.ts
 # reports runs and scratch directory
 /reports/catalog-audit/runs/
 /reports/scrape-runs/
+/reports/price-alert-runs/
 /reports/ops/
 /scratch/
 
@@ -101,3 +103,9 @@ reports/upgrades-run.txt
 /ORIGINAL_REQUEST.md
 /TEST_READY.md
 /build_*.log
+
+# Python caches and temporary tool profiles
+__pycache__/
+*.pyc
+/.tmp-appdata/
+/.tmp-userprofile/

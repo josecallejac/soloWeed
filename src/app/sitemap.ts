@@ -10,9 +10,11 @@ import { brandLandingPath, categoryLandingPath, catalogSegmentSlug, isPublicCata
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Para páginas estáticas o institucionales donde no consta una fecha de
+  // modificación medible y significativa, se omite lastModified en lugar de
+  // generar fechas ficticias con new Date().
   const homeEntry: MetadataRoute.Sitemap[number] = {
     url: SITE_URL,
-    lastModified: new Date(),
     changeFrequency: "daily",
     priority: 1,
   };
@@ -73,13 +75,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       homeEntry,
       {
         url: `${SITE_URL}/oportunidades`,
-        lastModified: new Date(),
         changeFrequency: "daily" as const,
         priority: 0.8,
       },
       {
         url: `${SITE_URL}/metodologia`,
-        lastModified: new Date(),
         changeFrequency: "monthly" as const,
         priority: 0.5,
       },

@@ -36,6 +36,10 @@ La base productiva ya está migrada en el servidor casero. Configura `DATABASE_U
 en el entorno de despliegue antes de iniciar la app; no ejecutes migraciones ni
 recrees datos como parte de un deploy normal.
 
+La migración aditiva de Web Push de esta candidata se aplica explícitamente en el
+servidor, después de un backup verificable y antes de activar su timer; consulta
+`docs/RUNBOOK.md` para ese orden.
+
 Las plantillas separan explícitamente ambos contextos:
 
 - `.env.example` → desarrollo desde el notebook, usando `192.168.100.2:5435`.
@@ -54,7 +58,10 @@ nombre del volumen existente para evitar levantar una base vacía por accidente.
 - Healthcheck de aplicación, PostgreSQL y frescura del catálogo: `GET /api/health`
   responde `200` cuando incluye `{ "ok": true, "database": "ok", "catalog": "fresh" }`.
   Responde `503` si la base no está disponible, el catálogo está vacío o alguna tienda
-  activa no tiene ofertas vistas dentro de `CATALOG_FRESHNESS_HOURS` (192 por defecto, una ventana semanal con margen).
+  habilitada no alcanza `CATALOG_MIN_FRESH_PERCENT` (90% por defecto) de ofertas
+  curadas vistas dentro de `CATALOG_FRESHNESS_HOURS` (192 horas por defecto).
+  Las tiendas habilitadas sin ofertas curadas tambien hacen fallar readiness.
+  `coverage` informa conteos y porcentajes globales y por tienda; el umbral se exige en cada tienda.
   También informa `release.sha` y `release.builtAt` para distinguir el código local,
   CI y la imagen realmente desplegada.
 - `npm run test` ejecuta pruebas unitarias sin acceder a producción.
@@ -63,14 +70,18 @@ nombre del volumen existente para evitar levantar una base vacía por accidente.
   consultar PostgreSQL.
 - `npm run test:integration` ejecuta las pruebas que consultan PostgreSQL; úsalo
   solo desde un entorno autorizado contra una base de pruebas.
+- Las alertas de precio se guardan localmente y pueden activar Web Push por
+  dispositivo; la migración, secretos y timer están documentados en el runbook.
 - En el host Docker, `scripts/ops/backup-postgres.sh` crea backups comprimidos de
-  PostgreSQL con checksum y retención; el deploy automático conserva las 7 copias
-  más recientes y falla si `pg_dump` falla. La restauración
-  aislada se valida con `scripts/ops/restore-postgres-test.sh`.
-  PostgreSQL y aplica retención; `scripts/ops/check-health.sh` monitorea la URL
-  pública y puede notificar un webhook opcional.
+  PostgreSQL con checksum y retención; el deploy automático escribe en
+  `/mnt/ollama_models/backups/soloweed/pre-deploy` (retención de 7 copias) y falla
+  si `pg_dump` falla, mientras el scrape semanal usa `pre-scrape`. La restauración
+  aislada se valida con `scripts/ops/restore-postgres-test.sh` y
+  `scripts/ops/check-health.sh` monitorea la URL pública con notificaciones
+  opcionales por webhook o Telegram.
 - GitHub Actions valida `lint`, pruebas unitarias, E2E y build en cada push o pull
-  request a `main`, usando PostgreSQL efímero y migraciones aisladas de producción.
+  request a `main`, usando PostgreSQL efímero, base y rol restringido
+  `soloweed_e2e`, con identidad y permisos verificados antes de migraciones y seed.
   Usa únicamente `ubuntu-latest`, limita cada job a 20 minutos y conserva reportes
   solo cuando fallan o se ejecuta manualmente, para mantenerse dentro de GitHub Free.
 
@@ -102,12 +113,14 @@ En PowerShell:
 $env:SCRAPE_LIMIT_PER_STORE="25"; npm run scrape
 ```
 
-## Fuentes Iniciales
+## Fuentes Monitoreadas
 
-- Astro Growshop
-- Fumetas
-- Piranha
-- GrowBarato Chile
+- Astro Growshop (Jumpseller)
+- Fumetas (Jumpseller)
+- Piranha (PrestaShop)
+- GrowBarato Chile (PrestaShop)
+- Kushbreak (Jumpseller)
+- Friendly Grow (Jumpseller)
 
 ## Notas
 

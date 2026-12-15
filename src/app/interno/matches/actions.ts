@@ -1,7 +1,8 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { Prisma } from "@prisma/client";
+import { clearCatalogPageCache } from "@/app/catalog-data";
 import { requireAdmin } from "@/lib/auth";
 import { validateMatchApproval, type MatchApprovalOffer } from "@/lib/match-approval";
 import { prisma } from "@/lib/prisma";
@@ -18,20 +19,22 @@ export async function approveMatch(formData: FormData) {
   const result = await approveMatchPairs([pair]);
 
   revalidatePath("/interno/matches");
-  if (result.approved > 0) revalidatePath("/");
+  if (result.approved > 0) {
+    clearCatalogPageCache();
+    revalidateTag("catalog", "max");
+    revalidatePath("/");
+  }
 }
 
 export async function rejectMatch(formData: FormData) {
   await requireAdmin();
 
-  const seedOfferId = Number(formData.get("seedOfferId"));
-  const candidateOfferId = Number(formData.get("candidateOfferId"));
-
-  if (!Number.isInteger(seedOfferId) || !Number.isInteger(candidateOfferId)) {
+  const pair = parseMatchPair(formData.get("seedOfferId"), formData.get("candidateOfferId"));
+  if (!pair) {
     return;
   }
 
-  await upsertMatchDecisionQuery(seedOfferId, candidateOfferId, "rejected");
+  await upsertMatchDecisionQuery(pair[0], pair[1], "rejected");
 
   revalidatePath("/interno/matches");
 }
@@ -39,13 +42,12 @@ export async function rejectMatch(formData: FormData) {
 export async function resetMatch(formData: FormData) {
   await requireAdmin();
 
-  const seedOfferId = Number(formData.get("seedOfferId"));
-  const candidateOfferId = Number(formData.get("candidateOfferId"));
-
-  if (!Number.isInteger(seedOfferId) || !Number.isInteger(candidateOfferId)) {
+  const pair = parseMatchPair(formData.get("seedOfferId"), formData.get("candidateOfferId"));
+  if (!pair) {
     return;
   }
 
+  const [seedOfferId, candidateOfferId] = pair;
   await prisma.$executeRaw`
     DELETE FROM "MatchDecision"
     WHERE "seedOfferId" = ${seedOfferId} AND "candidateOfferId" = ${candidateOfferId}
@@ -64,23 +66,28 @@ export async function batchApproveMatches(formData: FormData) {
   const result = await approveMatchPairs(pairs);
 
   revalidatePath("/interno/matches");
-  if (result.approved > 0) revalidatePath("/");
+  if (result.approved > 0) {
+    clearCatalogPageCache();
+    revalidateTag("catalog", "max");
+    revalidatePath("/");
+  }
 }
 
 export async function batchRejectMatches(formData: FormData) {
   await requireAdmin();
 
-  const raw = String(formData.get("pairs") ?? "");
-  const pairs = raw
-    .split(",")
-    .map((pair) => pair.split(":").map(Number))
-    .filter(([seed, candidate]) => Number.isInteger(seed) && Number.isInteger(candidate));
-
+  const pairs = parseMatchPairs(formData.get("pairs"));
   if (pairs.length === 0) return;
 
-  for (const [seedOfferId, candidateOfferId] of pairs) {
-    await upsertMatchDecisionQuery(seedOfferId, candidateOfferId, "rejected");
-  }
+  await prisma.$transaction(
+    pairs.map(([seedOfferId, candidateOfferId]) =>
+      prisma.matchDecision.upsert({
+        where: { seedOfferId_candidateOfferId: { seedOfferId, candidateOfferId } },
+        create: { seedOfferId, candidateOfferId, status: "rejected" },
+        update: { status: "rejected" },
+      }),
+    ),
+  );
 
   revalidatePath("/interno/matches");
 }
@@ -193,11 +200,14 @@ function parseMatchPair(seedValue: FormDataEntryValue | null, candidateValue: Fo
   return [seedOfferId, candidateOfferId];
 }
 
+const MAX_BATCH_PAIRS = 200;
+
 function parseMatchPairs(value: FormDataEntryValue | null): MatchPair[] {
   if (typeof value !== "string") return [];
 
   const uniquePairs = new Map<string, MatchPair>();
   for (const rawPair of value.split(",")) {
+    if (uniquePairs.size >= MAX_BATCH_PAIRS) break;
     const [seedValue, candidateValue, extraValue] = rawPair.split(":");
     if (extraValue !== undefined) continue;
 

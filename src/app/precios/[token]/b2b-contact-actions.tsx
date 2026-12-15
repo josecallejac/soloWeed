@@ -17,7 +17,7 @@ export function B2BContactActions({ emailUrl, storeName, whatsappUrl }: B2BConta
     <div className="mt-6 flex shrink-0 flex-col gap-2 sm:flex-row lg:mt-0 lg:flex-col">
       {whatsappUrl ? (
         <a
-          className="rounded-full bg-[#17150f] px-5 py-3 text-center text-xs font-black uppercase tracking-[0.16em] text-[#c8ff52] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#17150f]"
+          className="rounded-full bg-[#17150f] px-5 py-3 text-center text-xs font-black uppercase tracking-[0.16em] text-[#86B874] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#17150f]"
           href={whatsappUrl}
           onClick={() => track("whatsapp")}
           rel="noreferrer"

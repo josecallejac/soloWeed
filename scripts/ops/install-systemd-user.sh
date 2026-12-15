@@ -12,6 +12,12 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 [[ -d "$UNIT_SOURCE_DIR" ]] || { printf 'No existe %s\n' "$UNIT_SOURCE_DIR" >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || { printf 'systemctl no esta instalado\n' >&2; exit 1; }
 
+ENABLE_PRICE_ALERTS_TIMER="${ENABLE_PRICE_ALERTS_TIMER:-0}"
+[[ "$ENABLE_PRICE_ALERTS_TIMER" == "0" || "$ENABLE_PRICE_ALERTS_TIMER" == "1" ]] || {
+  printf 'ENABLE_PRICE_ALERTS_TIMER debe ser 0 o 1\n' >&2
+  exit 2
+}
+
 mkdir -p -- "$UNIT_DIR"
 for template in "$UNIT_SOURCE_DIR"/*.service "$UNIT_SOURCE_DIR"/*.timer; do
   [[ -f "$template" ]] || continue
@@ -23,12 +29,17 @@ for template in "$UNIT_SOURCE_DIR"/*.service "$UNIT_SOURCE_DIR"/*.timer; do
 done
 
 systemctl --user daemon-reload
-systemctl --user enable --now \
-  soloweed-backup.timer \
-  soloweed-catalog.timer \
-  soloweed-healthcheck.timer
+timers=(soloweed-backup.timer soloweed-catalog.timer soloweed-healthcheck.timer)
+if [[ "$ENABLE_PRICE_ALERTS_TIMER" == "1" ]]; then
+  timers+=(soloweed-price-alerts.timer soloweed-price-alerts-retry.timer)
+fi
+systemctl --user enable --now "${timers[@]}"
 
-systemctl --user list-timers --all \
-  soloweed-backup.timer \
-  soloweed-catalog.timer \
-  soloweed-healthcheck.timer
+if command -v loginctl >/dev/null 2>&1; then
+  linger_state="$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)"
+  if [[ "$linger_state" != "yes" ]]; then
+    printf 'WARNING: Linger=%s para %s. Ejecuta `sudo loginctl enable-linger %s` para que los timers corran sin sesion SSH activa.\n' "${linger_state:-no}" "$USER" "$USER" >&2
+  fi
+fi
+
+systemctl --user list-timers --all "${timers[@]}"

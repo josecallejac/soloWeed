@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 // Link privado que se le comparte a una tienda: no debe indexarse.
 export const metadata: Metadata = {
+  title: "Informe competitivo",
   robots: { index: false, follow: false },
 };
 

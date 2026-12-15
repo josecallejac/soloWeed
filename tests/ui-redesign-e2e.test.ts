@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { load } from "cheerio";
 
 import {
   applyPriceFilter,
@@ -13,7 +15,12 @@ import { SiteHeader, BackLink } from "../src/components/site-header";
 import { SiteFooter } from "../src/components/site-footer";
 import { OfferCard } from "../src/components/offer-card";
 import { StorePriceCard, StoreStatusRow } from "../src/components/store-price-card";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { productPath } from "../src/lib/site";
+import { buildProductMetadata } from "../src/lib/product-metadata";
+import { formatCategoryDisplayName } from "../src/lib/catalog-landing";
+import manifest from "../src/app/manifest";
 import { formatPrice, formatPriceRange, truncateAtBoundary, cleanDescription } from "../src/lib/format";
 import { getAvailabilityLabel } from "../src/lib/offer-status";
 import { shouldOptimizeImage } from "../src/lib/image";
@@ -33,6 +40,7 @@ function createMockCatalogItem(overrides: Partial<{
   inStock: boolean;
   product: { brandKey: string | null; modelSlug: string | null } | null;
   stores: Array<{ id: number; name: string; slug: string }>;
+  priceLastSeenAt: Date | null;
 }> = {}) {
   const storeCount = overrides.storeCount ?? 2;
   const totalStores = overrides.totalStores ?? 4;
@@ -58,6 +66,7 @@ function createMockCatalogItem(overrides: Partial<{
     offerCount: storeCount,
     imageUrl: "https://example.com/image.jpg",
     lastSeenAt: new Date("2026-07-22T00:00:00Z"),
+    priceLastSeenAt: overrides.priceLastSeenAt !== undefined ? overrides.priceLastSeenAt : new Date("2026-07-22T00:00:00Z"),
     url: "https://example.com/product",
   };
 }
@@ -164,7 +173,12 @@ describe("E2E Requirement Tier 2: Search, Category Filters & Product Card Engine
     const mockOffer = createMockCatalogItem({ rank: 1 } as Partial<Parameters<typeof createMockCatalogItem>[0]> & { rank?: number });
     const offerCardElement = OfferCard({ offer: mockOffer, rank: 1 });
     assert.ok(offerCardElement);
-    assert.match(offerCardElement.props.className, /relative group grid/);
+    assert.equal(offerCardElement.type, "article");
+    const $ = load(renderToStaticMarkup(offerCardElement));
+    assert.equal($("h3").text(), mockOffer.title);
+    const compare = $("a").filter((_, element) => $(element).text().startsWith("Comparar en"));
+    assert.equal(compare.attr("href"), productPath(mockOffer.product!.brandKey!, mockOffer.product!.modelSlug!));
+    assert.ok($("article").text().includes(formatPrice(mockOffer.minPrice)));
   });
 });
 
@@ -266,69 +280,58 @@ describe("E2E Requirement Tier 4: Route Handling, SEO Metadata & Layout Stabilit
     assert.equal(productPath("bonglab", "big-eye-30cm"), "/productos/bonglab/big-eye-30cm");
   });
 
-  it("validates slug route validation logic for multi-segment vs single-segment legacy routes", () => {
-    const validSlugSegments = ["raw", "classic-king-size-slim"];
-    assert.equal(validSlugSegments.length >= 2, true);
-
-    const legacySingleSegment = ["classic-king-size-slim"];
-    assert.equal(legacySingleSegment.length < 2, true);
-  });
-
-  it("validates Schema.org Product and AggregateOffer JSON-LD structure", () => {
-    const jsonLd = {
-      "@context": "https://schema.org",
-      "@type": "Product",
-      name: "BongLab Big Eye 30cm",
-      category: "Bongs",
-      offers: {
-        "@type": "AggregateOffer",
-        priceCurrency: "CLP",
-        lowPrice: 25000,
-        highPrice: 32000,
-        offerCount: 2,
-        availability: "https://schema.org/InStock",
+  it("builds complete OpenGraph and Twitter metadata for product detail pages", () => {
+    const metadata = buildProductMetadata({
+      product: {
+        name: "BongLab Big Eye 30cm",
+        imageUrl: null,
       },
-    };
+      canonical: {
+        brandKey: "bonglab",
+        modelSlug: "big-eye-30cm",
+      },
+      offers: [
+        { price: 25000, inStock: true, store: { enabled: true }, storeId: 1, imageUrl: null },
+        { price: 32000, inStock: true, store: { enabled: true }, storeId: 2, imageUrl: null },
+      ],
+      priceSummary: {
+        storeCount: 2,
+        hasInStockPrice: true,
+        minPrice: 25000,
+      },
+    });
 
-    assert.equal(jsonLd["@type"], "Product");
-    assert.equal(jsonLd.offers["@type"], "AggregateOffer");
-    assert.equal(jsonLd.offers.priceCurrency, "CLP");
-    assert.equal(jsonLd.offers.lowPrice, 25000);
+    assert.match(String(metadata.title), /BongLab Big Eye 30cm/);
+    assert.equal(metadata.alternates?.canonical, "/productos/bonglab/big-eye-30cm");
+    assert.equal(metadata.openGraph?.siteName, "SoloWeed");
+    assert.equal(metadata.openGraph?.locale, "es_CL");
+    assert.equal(metadata.openGraph?.url, "/productos/bonglab/big-eye-30cm");
+    assert.ok(metadata.twitter && "card" in metadata.twitter && metadata.twitter.card === "summary_large_image");
   });
 
-  it("asserts responsiveness and layout grid breakpoint CSS classes across viewports", () => {
-    const expectedBreakpoints = [
-      "grid-cols-1",
-      "sm:grid-cols-2",
-      "sm:grid-cols-3",
-      "lg:grid-cols-[280px_1fr]",
-      "lg:grid-cols-[320px_1fr]",
-      "xl:grid-cols-2",
-      "xl:grid-cols-4",
-    ];
-
-    for (const breakpoint of expectedBreakpoints) {
-      assert.ok(breakpoint.length > 0, `Breakpoint ${breakpoint} must be non-empty`);
-    }
+  it("formats category display labels with proper Spanish orthography", () => {
+    assert.equal(formatCategoryDisplayName("Accesorios de extraccion"), "Accesorios de extracción");
+    assert.equal(formatCategoryDisplayName("Vaporizadores herbales"), "Vaporizadores herbales");
+    assert.equal(formatCategoryDisplayName("Bongs"), "Bongs");
   });
 
-  it("asserts dark mode theme utility classes and glassmorphism backdrop blurs", () => {
-    const themeClasses = [
-      "dark:bg-[#070709]",
-      "dark:bg-[#09090b]",
-      "dark:bg-[#0d0d12]",
-      "dark:bg-[#18181b]",
-      "backdrop-blur-xl",
-      "backdrop-blur-3xl",
-      "backdrop-blur-md",
-      "bg-accent",
-      "text-accent-text",
-      "border-black/10",
-      "dark:border-white/10",
-    ];
+  it("exposes raster and maskable PWA icons with dark obsidian theme in manifest", () => {
+    const pwa = manifest();
+    assert.equal(pwa.theme_color, "#050507");
+    assert.equal(pwa.background_color, "#050507");
+    const icons = pwa.icons ?? [];
+    assert.ok(icons.some((icon) => icon.src === "/icon-192.png" && icon.type === "image/png"));
+    assert.ok(icons.some((icon) => icon.src === "/icon-512.png" && icon.type === "image/png"));
+    assert.ok(icons.some((icon) => icon.src === "/icon-maskable-512.png" && icon.purpose === "maskable"));
+  });
 
-    for (const cls of themeClasses) {
-      assert.ok(cls.length > 0, `Theme class ${cls} must be valid`);
-    }
+  it("defines the single Botanical Sage accent token (#74A662 / #4A7C3F) and dark/light surface styles in globals.css", () => {
+    const css = readFileSync(join(process.cwd(), "src", "app", "globals.css"), "utf8");
+    assert.match(css, /#74a662/i);
+    assert.match(css, /#4a7c3f/i);
+    assert.match(css, /--accent-text/);
+    assert.match(css, /--accent-foreground/);
+    assert.match(css, /\.dark\b/);
+    assert.doesNotMatch(css, /linear-gradient|radial-gradient|conic-gradient/i);
   });
 });

@@ -11,24 +11,62 @@ import { prisma } from "../src/lib/prisma";
 //
 // Uso:
 //   npx tsx scripts/pg-snapshot.ts dump <name>
-//   npx tsx scripts/pg-snapshot.ts restore <name>
+//   npx tsx scripts/pg-snapshot.ts restore <name> --confirm
 
 type TableSpec = {
   table: string;
-  model: "store" | "product" | "user" | "offer" | "priceHistory" | "matchDecision" | "outboundClick" | "session";
+  model:
+    | "store"
+    | "product"
+    | "user"
+    | "offer"
+    | "priceHistory"
+    | "matchDecision"
+    | "outboundClick"
+    | "session"
+    | "webPushSubscription"
+    | "webPushPriceAlert"
+    | "webPushDelivery"
+    | "webPushRun"
+    | "authRateLimit";
   dateColumns: string[];
+  hasSerialId: boolean;
+  orderByField: "id" | "key";
 };
 
 // Orden de inserción respetando FKs (el dump usa el mismo orden).
 const TABLES: TableSpec[] = [
-  { table: "Store", model: "store", dateColumns: ["createdAt", "updatedAt"] },
-  { table: "Product", model: "product", dateColumns: ["createdAt", "updatedAt"] },
-  { table: "User", model: "user", dateColumns: ["createdAt", "updatedAt"] },
-  { table: "Offer", model: "offer", dateColumns: ["lastSeenAt", "createdAt", "updatedAt"] },
-  { table: "PriceHistory", model: "priceHistory", dateColumns: ["recordedAt"] },
-  { table: "MatchDecision", model: "matchDecision", dateColumns: ["createdAt", "updatedAt"] },
-  { table: "OutboundClick", model: "outboundClick", dateColumns: ["createdAt"] },
-  { table: "Session", model: "session", dateColumns: ["expiresAt", "createdAt"] },
+  { table: "Store", model: "store", dateColumns: ["createdAt", "updatedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "Product", model: "product", dateColumns: ["createdAt", "updatedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "User", model: "user", dateColumns: ["createdAt", "updatedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "Offer", model: "offer", dateColumns: ["lastSeenAt", "createdAt", "updatedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "PriceHistory", model: "priceHistory", dateColumns: ["recordedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "MatchDecision", model: "matchDecision", dateColumns: ["createdAt", "updatedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "OutboundClick", model: "outboundClick", dateColumns: ["createdAt"], hasSerialId: true, orderByField: "id" },
+  { table: "Session", model: "session", dateColumns: ["expiresAt", "createdAt"], hasSerialId: true, orderByField: "id" },
+  {
+    table: "WebPushSubscription",
+    model: "webPushSubscription",
+    dateColumns: ["lastSuccessAt", "lastFailureAt", "lastSeenAt", "createdAt", "updatedAt"],
+    hasSerialId: true,
+    orderByField: "id",
+  },
+  {
+    table: "WebPushPriceAlert",
+    model: "webPushPriceAlert",
+    dateColumns: ["lastObservedAt", "lastTriggeredAt", "createdAt", "updatedAt"],
+    hasSerialId: true,
+    orderByField: "id",
+  },
+  {
+    table: "WebPushDelivery",
+    model: "webPushDelivery",
+    dateColumns: ["nextAttemptAt", "sentAt", "createdAt", "updatedAt"],
+    hasSerialId: true,
+    orderByField: "id",
+  },
+  { table: "WebPushRun", model: "webPushRun", dateColumns: ["startedAt", "finishedAt"], hasSerialId: true, orderByField: "id" },
+  { table: "AuthRateLimit", model: "authRateLimit", dateColumns: ["expiresAt", "createdAt", "updatedAt"], hasSerialId: false, orderByField: "key" },
 ];
 
 const BATCH_SIZE = 1000;
@@ -42,7 +80,7 @@ async function dump(name: string) {
   const payload: Record<string, unknown[]> = {};
   for (const spec of TABLES) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    payload[spec.table] = await (prisma[spec.model] as any).findMany({ orderBy: { id: "asc" } });
+    payload[spec.table] = await (prisma[spec.model] as any).findMany({ orderBy: { [spec.orderByField]: "asc" } });
   }
   const file = backupPath(name);
   writeFileSync(file, gzipSync(Buffer.from(JSON.stringify(payload))));
@@ -53,49 +91,64 @@ async function dump(name: string) {
     products: payload.Product.length,
     stores: payload.Store.length,
     curatedOffers: (payload.Offer as Array<{ productId: number | null }>).filter((o) => o.productId !== null).length,
+    pushSubscriptions: payload.WebPushSubscription.length,
+    pushAlerts: payload.WebPushPriceAlert.length,
   };
   console.log(JSON.stringify(metrics));
 }
 
-async function restore(name: string) {
+async function restore(name: string, confirmed: boolean) {
+  if (!confirmed) {
+    throw new Error("Restaurar borra y reemplaza toda la base activa. Pasa --confirm o PG_SNAPSHOT_CONFIRM=1.");
+  }
+
   const file = backupPath(name);
   const payload = JSON.parse(gunzipSync(readFileSync(file)).toString()) as Record<string, Record<string, unknown>[]>;
 
   const allTables = TABLES.map((s) => `"${s.table}"`).join(", ");
-  await prisma.$executeRawUnsafe(`TRUNCATE ${allTables} RESTART IDENTITY CASCADE`);
 
-  for (const spec of TABLES) {
-    const rows = (payload[spec.table] ?? []).map((row) => {
-      const out: Record<string, unknown> = { ...row };
-      for (const col of spec.dateColumns) {
-        if (out[col] !== null && out[col] !== undefined) out[col] = new Date(String(out[col]));
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe(`TRUNCATE ${allTables} RESTART IDENTITY CASCADE`);
+
+      for (const spec of TABLES) {
+        const rows = (payload[spec.table] ?? []).map((row) => {
+          const out: Record<string, unknown> = { ...row };
+          for (const col of spec.dateColumns) {
+            if (out[col] !== null && out[col] !== undefined) out[col] = new Date(String(out[col]));
+          }
+          return out;
+        });
+        for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          await (tx[spec.model] as any).createMany({ data: rows.slice(i, i + BATCH_SIZE) });
+        }
+        console.log(`${spec.table}: ${rows.length} filas restauradas`);
       }
-      return out;
-    });
-    for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (prisma[spec.model] as any).createMany({ data: rows.slice(i, i + BATCH_SIZE) });
-    }
-    console.log(`${spec.table}: ${rows.length} filas restauradas`);
-  }
 
-  for (const spec of TABLES) {
-    await prisma.$executeRawUnsafe(
-      `SELECT setval(pg_get_serial_sequence('"${spec.table}"','id'), COALESCE((SELECT MAX("id") FROM "${spec.table}"), 0) + 1, false)`
-    );
-  }
+      for (const spec of TABLES) {
+        if (!spec.hasSerialId) continue;
+        await tx.$executeRawUnsafe(
+          `SELECT setval(pg_get_serial_sequence('"${spec.table}"','id'), COALESCE((SELECT MAX("id") FROM "${spec.table}"), 0) + 1, false)`
+        );
+      }
+    },
+    { maxWait: 10_000, timeout: 120_000 },
+  );
   console.log("secuencias reseteadas");
 }
 
 async function main() {
-  const [mode, name] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [mode, name] = args;
+  const confirmed = args.includes("--confirm") || process.env.PG_SNAPSHOT_CONFIRM === "1";
   if (!name || (mode !== "dump" && mode !== "restore")) {
-    console.error("uso: npx tsx scripts/pg-snapshot.ts <dump|restore> <name>");
+    console.error("uso: npx tsx scripts/pg-snapshot.ts <dump|restore> <name> [--confirm]");
     process.exitCode = 1;
     return;
   }
   if (mode === "dump") await dump(name);
-  else await restore(name);
+  else await restore(name, confirmed);
 }
 
 main()

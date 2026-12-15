@@ -30,6 +30,11 @@ export async function createSession(userId: number) {
     VALUES (${hashToken(token)}, ${userId}, ${expiresAt}, CURRENT_TIMESTAMP)
   `;
 
+  // Limpieza best-effort de sesiones expiradas para evitar crecimiento infinito.
+  await prisma.$executeRaw`
+    DELETE FROM "Session" WHERE "expiresAt" <= CURRENT_TIMESTAMP
+  `.catch(() => 0);
+
   const cookieStore = await cookies();
 
   cookieStore.set(SESSION_COOKIE, token, {
@@ -57,10 +62,9 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
   const session = sessions[0];
 
   if (!session || session.expiresAt <= new Date()) {
-    if (session) {
-      await prisma.$executeRaw`DELETE FROM "Session" WHERE "id" = ${session.id}`;
-    }
-    cookieStore.delete(SESSION_COOKIE);
+    // Server Components may read cookies but cannot mutate them. Revocation
+    // belongs to signOut (called by the logout Server Action); successful login
+    // replaces the cookie from its own Server Action.
     return null;
   }
 
@@ -89,5 +93,11 @@ export async function signOut() {
     await prisma.$executeRaw`DELETE FROM "Session" WHERE "tokenHash" = ${hashToken(token)}`;
   }
 
-  cookieStore.delete(SESSION_COOKIE);
+  cookieStore.set(SESSION_COOKIE, "", {
+    expires: new Date(0),
+    httpOnly: true,
+    path: "/",
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  });
 }

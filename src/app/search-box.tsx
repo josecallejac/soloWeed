@@ -208,21 +208,21 @@ export function SearchBox({ query }: SearchBoxProps) {
   return (
     <form
       action={buildUrl("")}
-      className="grid gap-3 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0d0d12]/90 p-3.5 sm:p-4 shadow-xl dark:shadow-[0_20px_50px_rgba(0,0,0,0.6)]  transition-all hover:border-slate-300 dark:hover:border-white/20 focus-within:border-[#C0FF00] focus-within:ring-2 focus-within:ring-[#C0FF00]/50 focus-within:shadow-[0_0_35px_rgba(192,255,0,0.25)] md:grid-cols-[1fr_auto]"
+      className="grid gap-2.5 rounded-2xl border border-black/12 bg-white p-2.5 shadow-[0_20px_44px_-20px_rgba(9,9,11,0.16)] transition-colors duration-300 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/40 dark:border-white/12 dark:bg-[#0c0c10] dark:shadow-[0_24px_48px_-20px_rgba(0,0,0,0.75)] sm:grid-cols-[1fr_auto]"
       method="get"
       onSubmit={handleSubmit}
       role="search"
     >
-      <div className="relative flex items-center min-w-0">
-        <div className="pointer-events-none absolute left-4 sm:left-5 text-slate-400 dark:text-white/40">
-          <svg className="size-5 sm:size-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+      <div className="relative flex min-w-0 items-center">
+        <div className="pointer-events-none absolute left-4 text-zinc-400 dark:text-white/40">
+          <svg aria-hidden="true" className="size-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
         </div>
         <input
-          className="min-h-[58px] sm:min-h-[64px] w-full rounded-xl border border-slate-200 dark:border-white/5 bg-slate-50 dark:bg-[#070709] pl-12 sm:pl-14 pr-14 text-base sm:text-lg font-medium text-slate-900 dark:text-white outline-none placeholder:text-slate-400 dark:placeholder:text-white/30 focus:border-[#C0FF00] focus:ring-2 focus:ring-[#C0FF00]/50 font-mono transition-all"
+          className="min-h-[52px] w-full rounded-xl border border-black/8 bg-[#f6f6f3] pl-11 pr-14 text-sm font-medium text-[#09090b] outline-none placeholder:text-zinc-500 focus:border-accent dark:border-white/8 dark:bg-[#14141a] dark:text-white dark:placeholder:text-white/35 sm:text-base transition-colors"
           name="q"
-          placeholder="Busca bongs, moledores, RAW, vaporizadores..."
+          placeholder="Busca bongs, Mighty+, RAW, moledores..."
           ref={inputRef}
           value={value}
           onChange={handleChange}
@@ -245,25 +245,35 @@ export function SearchBox({ query }: SearchBoxProps) {
           <button
             type="button"
             onClick={handleClear}
-            className="absolute right-12 sm:right-14 p-1 text-slate-400 hover:text-slate-700 dark:text-white/40 dark:hover:text-white transition-colors"
+            className="absolute right-11 grid size-8 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-black/5 hover:text-[#09090b] dark:text-white/40 dark:hover:bg-white/10 dark:hover:text-white"
             title="Limpiar búsqueda"
             aria-label="Limpiar búsqueda"
           >
-            <span className="text-sm font-black font-mono">✕</span>
+            <svg aria-hidden="true" className="size-4" fill="none" viewBox="0 0 16 16">
+              <path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" strokeLinecap="round" strokeWidth="1.7" />
+            </svg>
           </button>
         ) : null}
         {isPending ? (
           <span
             aria-label="Buscando"
-            className="absolute right-4 sm:right-5 size-5 animate-spin rounded-full border-2 border-accent/30 border-t-accent"
+            className="absolute right-3.5 size-4 animate-spin rounded-full border-2 border-accent/30 border-t-accent"
             role="status"
           />
         ) : null}
         {isSuggestionsOpen && suggestions.length > 0 ? (
-          <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[#101016]" id={listboxId} role="listbox">
+          <div
+            className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 overflow-hidden rounded-2xl border border-black/12 bg-white shadow-[0_24px_48px_-16px_rgba(9,9,11,0.2)] dark:border-white/12 dark:bg-[#101016] dark:shadow-[0_24px_48px_-16px_rgba(0,0,0,0.85)]"
+            id={listboxId}
+            role="listbox"
+          >
             {suggestions.map((suggestion, index) => (
               <button
-                className={`flex w-full items-start justify-between gap-4 border-b border-slate-100 px-4 py-3 text-left transition last:border-0 dark:border-white/5 ${index === activeSuggestionIndex ? "bg-accent/15 text-slate-950 dark:text-white" : "hover:bg-slate-50 dark:hover:bg-white/5"}`}
+                className={`flex w-full items-start justify-between gap-4 border-b border-black/6 px-4 py-3 text-left transition-colors last:border-0 dark:border-white/6 ${
+                  index === activeSuggestionIndex
+                    ? "bg-accent/15 text-[#09090b] dark:bg-accent/15 dark:text-white"
+                    : "hover:bg-[#f6f6f3] dark:hover:bg-white/5"
+                }`}
                 id={`${listboxId}-option-${index}`}
                 key={suggestion.id}
                 onMouseDown={(event) => event.preventDefault()}
@@ -273,15 +283,27 @@ export function SearchBox({ query }: SearchBoxProps) {
                 role="option"
                 type="button"
               >
-                <span className="min-w-0"><span className="block truncate text-sm font-black text-slate-900 dark:text-white">{suggestion.label}</span><span className="mt-0.5 block truncate text-[10px] font-mono uppercase tracking-wider text-slate-400 dark:text-white/40">{suggestion.detail || "Ver producto"}</span></span>
-                <span className="shrink-0 rounded-md bg-accent/10 px-2 py-1 text-[9px] font-black uppercase tracking-wider text-slate-700 dark:text-accent-text">{suggestion.type}</span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-bold text-[#09090b] dark:text-white">{suggestion.label}</span>
+                  <span className="mt-0.5 block truncate font-mono text-[11px] text-zinc-500 dark:text-white/45">{suggestion.detail || "Ver producto"}</span>
+                </span>
+                <span className="shrink-0 rounded-md border border-black/10 bg-[#f6f6f3] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-700 dark:border-white/10 dark:bg-[#14141a] dark:text-accent-text">
+                  {suggestion.type}
+                </span>
               </button>
             ))}
           </div>
         ) : null}
-        {isSuggestionsOpen && suggestionsError ? <p aria-live="polite" className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 rounded-xl border border-amber-500/30 bg-white px-4 py-3 text-xs font-bold text-amber-700 shadow-xl dark:bg-[#101016] dark:text-amber-200">{suggestionsError} Puedes buscar igualmente con Enter.</p> : null}
+        {isSuggestionsOpen && suggestionsError ? (
+          <p aria-live="polite" className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-40 rounded-xl border border-amber-500/40 bg-white px-4 py-3 text-xs font-semibold text-amber-800 shadow-xl dark:bg-[#101016] dark:text-amber-200">
+            {suggestionsError} Puedes buscar igualmente con Enter.
+          </p>
+        ) : null}
       </div>
-      <button className="min-h-[58px] sm:min-h-[64px] rounded-xl bg-accent px-8 sm:px-10 text-base font-black text-[#070709] transition-all hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-[0_0_25px_rgba(192,255,0,0.4)] active:translate-y-0 uppercase tracking-widest font-mono" type="submit">
+      <button
+        className="min-h-[52px] rounded-xl bg-accent px-6 text-sm font-bold text-accent-foreground transition-colors duration-200 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        type="submit"
+      >
         Buscar ofertas
       </button>
     </form>

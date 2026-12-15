@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useOptimistic, useTransition } from "react";
+import { useId, useOptimistic, useTransition } from "react";
+import { buildCatalogFilterUrl, type CatalogFilterState } from "@/lib/catalog-filter-links";
 
 type SortControlsProps = {
   sort: string;
@@ -10,29 +11,19 @@ type SortControlsProps = {
   category: string;
   query: string;
   stores: string[];
+  brand?: string;
 };
 
-export function SortControls({ sort, minPrice, maxPrice, category, query, stores }: SortControlsProps) {
+export function SortControls({ sort, minPrice, maxPrice, category, query, stores, brand = "" }: SortControlsProps) {
   const router = useRouter();
+  const controlId = useId();
   const [isPending, startTransition] = useTransition();
   // El select muestra la nueva opción al instante en vez de esperar el render
   // del servidor (se revierte solo si la navegación falla).
   const [optimisticSort, setOptimisticSort] = useOptimistic(sort);
 
-  function buildUrl(overrides: Record<string, string | null>) {
-    const params = new URLSearchParams();
-    if (query) params.set("q", query);
-    if (category) params.set("category", category);
-    if (sort) params.set("sort", sort);
-    if (minPrice) params.set("minPrice", minPrice);
-    if (maxPrice) params.set("maxPrice", maxPrice);
-    for (const s of stores) params.append("store", s);
-    // Apply overrides
-    for (const [key, value] of Object.entries(overrides)) {
-      if (value) params.set(key, value);
-      else params.delete(key);
-    }
-    return `/?${params.toString()}`;
+  function buildUrl(overrides: Partial<Pick<CatalogFilterState, "sort" | "minPrice" | "maxPrice">>) {
+    return buildCatalogFilterUrl({ query, category, brand, sort, minPrice, maxPrice, stores, ...overrides });
   }
 
   function handleSortChange(value: string) {
@@ -53,27 +44,62 @@ export function SortControls({ sort, minPrice, maxPrice, category, query, stores
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-4">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="text-xs font-black uppercase tracking-[0.18em] text-zinc-500 dark:text-white/40 font-mono">Ordenar</span>
+    <div className="flex min-w-0 flex-wrap items-end gap-x-6 gap-y-4">
+      <div className="grid w-full min-w-0 gap-1.5 sm:w-auto">
+        <label htmlFor={`${controlId}-sort`} className="text-xs font-semibold text-zinc-600 dark:text-white/60">
+          Ordenar por
+        </label>
         <select
-          className="rounded-xl border border-black/10 dark:border-white/10 bg-white/90 dark:bg-[#14141e] px-4 py-2.5 text-sm font-mono font-bold text-zinc-900 dark:text-white focus:border-accent focus:ring-1 focus:ring-accent transition-colors shadow-sm"
+          id={`${controlId}-sort`}
+          className="min-h-11 w-full min-w-0 max-w-full rounded-xl border border-black/15 bg-[#f6f6f3] px-3 py-2 text-sm font-medium text-[#09090b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white"
           onChange={(e) => handleSortChange(e.target.value)}
           value={optimisticSort}
         >
           <option value="">Destacados</option>
           <option value="price_asc">Precio: menor a mayor</option>
           <option value="price_desc">Precio: mayor a menor</option>
-          <option value="stores_desc">Mas tiendas</option>
+          <option value="stores_desc">Más tiendas</option>
           <option value="name_asc">Nombre A-Z</option>
         </select>
       </div>
-      <form className="flex flex-wrap items-center gap-2.5" onSubmit={handlePriceSubmit}>
-        <span className="text-xs font-black uppercase tracking-[0.18em] text-zinc-500 dark:text-white/40 font-mono">Precio</span>
-        <input className="w-28 rounded-xl border border-black/10 dark:border-white/10 bg-white/90 dark:bg-[#070709] px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 dark:text-white focus:border-accent focus:ring-1 focus:ring-accent placeholder:text-zinc-400 dark:placeholder:text-white/30 transition-colors" defaultValue={minPrice} name="minPrice" placeholder="Min $" type="number" min="0" />
-        <span className="text-sm font-bold text-zinc-400 dark:text-white/30">—</span>
-        <input className="w-28 rounded-xl border border-black/10 dark:border-white/10 bg-white/90 dark:bg-[#070709] px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 dark:text-white focus:border-accent focus:ring-1 focus:ring-accent placeholder:text-zinc-400 dark:placeholder:text-white/30 transition-colors" defaultValue={maxPrice} name="maxPrice" placeholder="Max $" type="number" min="0" />
-        <button className="rounded-xl bg-accent px-4 py-2 text-xs font-black uppercase tracking-[0.12em] text-[#070709] hover:bg-accent-hover hover:shadow-[0_0_15px_rgba(192,255,0,0.3)] transition-all font-mono" type="submit">
+      <form
+        aria-label="Filtrar por precio"
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:w-auto"
+        key={`${minPrice}|${maxPrice}`}
+        onSubmit={handlePriceSubmit}
+      >
+        <div className="grid min-w-0 gap-1.5">
+          <label htmlFor={`${controlId}-min`} className="text-xs font-semibold text-zinc-600 dark:text-white/60">
+            Desde (CLP)
+          </label>
+          <input
+            id={`${controlId}-min`}
+            className="min-h-11 w-full min-w-0 rounded-xl border border-black/15 bg-[#f6f6f3] px-3 py-2 font-mono text-sm tabular-nums text-[#09090b] placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-28 dark:border-white/15 dark:bg-[#14141a] dark:text-white dark:placeholder:text-white/35"
+            defaultValue={minPrice}
+            name="minPrice"
+            placeholder="Mín $"
+            type="number"
+            min="0"
+          />
+        </div>
+        <div className="grid min-w-0 gap-1.5">
+          <label htmlFor={`${controlId}-max`} className="text-xs font-semibold text-zinc-600 dark:text-white/60">
+            Hasta (CLP)
+          </label>
+          <input
+            id={`${controlId}-max`}
+            className="min-h-11 w-full min-w-0 rounded-xl border border-black/15 bg-[#f6f6f3] px-3 py-2 font-mono text-sm tabular-nums text-[#09090b] placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-28 dark:border-white/15 dark:bg-[#14141a] dark:text-white dark:placeholder:text-white/35"
+            defaultValue={maxPrice}
+            name="maxPrice"
+            placeholder="Máx $"
+            type="number"
+            min="0"
+          />
+        </div>
+        <button
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-black/15 bg-[#09090b] px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-accent hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"
+          type="submit"
+        >
           Aplicar
         </button>
       </form>

@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatPrice, formatShortDate } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
+import { ConfirmActionButton } from "../confirm-action-button";
 import { LogoutButton } from "../logout-button";
 import { ShareLink } from "./share-link";
 import {
@@ -18,6 +20,11 @@ import {
 } from "./data";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Inteligencia de precios",
+  robots: { index: false, follow: false },
+};
 
 async function generateShareToken(formData: FormData) {
   "use server";
@@ -62,41 +69,51 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
   const params = (await searchParams) ?? {};
   const selectedStore = stores.find((s) => s.slug === params.store) ?? stores[0];
 
-  // en paralelo: las dos consultas cuestan parecido y son independientes
   const [data, gap] = selectedStore
     ? await Promise.all([getPriceIntelligence(selectedStore.id), getAssortmentGap(selectedStore.id)])
     : [null, null];
 
   return (
-    <main className="min-h-screen bg-[#f4f1e8] px-5 py-6 text-[#17150f] sm:px-8 lg:px-10">
-      <section className="mx-auto w-full max-w-7xl">
-        <header className="rounded-[2rem] bg-[#17150f] p-6 text-[#f8f4df] shadow-[10px_10px_0_#bddf57]">
+    <div className="min-h-screen overflow-x-clip bg-[#f6f6f3] text-[#09090b] dark:bg-[#050507] dark:text-[#fafafa]">
+      <header className="border-b border-black/10 bg-[#09090d] text-white dark:border-white/10">
+        <div className="mx-auto w-full max-w-7xl px-5 py-6 sm:px-8 lg:px-10">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Link className="text-sm font-black uppercase tracking-[0.2em] text-[#bddf57]" href="/">
-              SoloWeed
+            <Link className="inline-flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-[0.2em] text-[#86B874]" href="/">
+              <span aria-hidden="true" className="size-2 rounded-full bg-[#74A662]" />
+              SoloWeed · Panel interno
             </Link>
-            <div className="flex items-center gap-3">
-              <Link className="text-xs font-black uppercase tracking-[0.14em] text-[#f8f4df]/70 hover:text-[#bddf57]" href="/interno/reportes">
+            <div className="flex flex-wrap items-center gap-3">
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/reportes">
                 Reportes
+              </Link>
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/matches">
+                Matches
               </Link>
               <LogoutButton />
             </div>
           </div>
-          <h1 className="mt-3 text-4xl font-black tracking-[-0.05em] sm:text-6xl">Inteligencia de precios</h1>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-[#f8f4df]/70">
-            Demo para mostrarle a una tienda como se compara su precio frente a las otras que scrapeamos, y cuando
-            un competidor le bajo el precio en los ultimos {ALERT_WINDOW_DAYS} dias. Vista interna, no publica.
+          <h1 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.035em] text-white sm:text-5xl">
+            Inteligencia de precios
+          </h1>
+          <p className="mt-2.5 max-w-3xl text-sm leading-6 text-white/65">
+            Demo para mostrarle a una tienda cómo se compara su precio frente a las otras que scrapeamos, y cuándo
+            un competidor le bajó el precio en los últimos {ALERT_WINDOW_DAYS} días. Vista interna, no pública.
           </p>
-        </header>
+        </div>
+      </header>
 
-        <nav className="mt-6 flex flex-wrap gap-2">
+      <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 lg:px-10" id="main-content">
+        <nav aria-label="Tiendas monitoreadas" className="flex flex-wrap gap-2">
           {stores.map((store) => {
             const active = store.id === selectedStore?.id;
 
             return (
               <Link
-                className={`rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.14em] transition ${
-                  active ? "bg-[#17150f] text-[#bddf57]" : "border border-black/10 bg-white text-black/60 hover:border-black/30 hover:text-black"
+                aria-current={active ? "page" : undefined}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "border border-black/10 bg-white text-zinc-700 hover:border-accent dark:border-white/10 dark:bg-[#0c0c10] dark:text-white/75 dark:hover:border-accent"
                 }`}
                 href={`/interno/inteligencia-precios?store=${encodeURIComponent(store.slug)}`}
                 key={store.slug}
@@ -108,27 +125,33 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
         </nav>
 
         {selectedStore ? (
-          <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[6px_6px_0_#17150f]">
-            <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">Link para compartir</p>
-            <h2 className="mt-1 text-2xl font-black tracking-[-0.04em]">Demo pública de {selectedStore.name}</h2>
+          <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
+            <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">Link para compartir</p>
+            <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight">Demo pública de {selectedStore.name}</h2>
             {selectedStore.shareToken ? (
               <div className="mt-4 space-y-3">
                 <ShareLink url={`${SITE_URL}/precios/${selectedStore.shareToken}`} />
                 <div className="flex flex-wrap gap-2">
                   <form action={generateShareToken}>
                     <input name="storeId" type="hidden" value={selectedStore.id} />
-                    <button className="rounded-full border border-black/15 px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-black/60 transition hover:border-black/40 hover:text-black">
+                    <ConfirmActionButton
+                      className="rounded-xl border border-black/15 bg-[#f6f6f3] px-4 py-2 text-xs font-bold text-zinc-800 transition-colors hover:border-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent"
+                      confirmMessage={`¿Rotar el link público de ${selectedStore.name}? El enlace anterior dejará de funcionar inmediatamente.`}
+                    >
                       Rotar link
-                    </button>
+                    </ConfirmActionButton>
                   </form>
                   <form action={disableShareToken}>
                     <input name="storeId" type="hidden" value={selectedStore.id} />
-                    <button className="rounded-full border border-red-500/30 px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-red-600 transition hover:bg-red-500/10">
+                    <ConfirmActionButton
+                      className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-2 text-xs font-bold text-red-700 transition-colors hover:bg-red-500/15 dark:text-red-300"
+                      confirmMessage={`¿Desactivar el link público de ${selectedStore.name}? Quienes tengan la URL ya no podrán ver la demo.`}
+                    >
                       Desactivar
-                    </button>
+                    </ConfirmActionButton>
                   </form>
                 </div>
-                <p className="text-xs text-black/50">
+                <p className="text-xs text-zinc-500 dark:text-white/50">
                   Solo lectura, sin login. Rotar invalida el link anterior; desactivar lo apaga por completo.
                 </p>
               </div>
@@ -136,11 +159,11 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
               <div className="mt-4">
                 <form action={generateShareToken}>
                   <input name="storeId" type="hidden" value={selectedStore.id} />
-                  <button className="rounded-full bg-[#17150f] px-5 py-3 text-xs font-black uppercase tracking-[0.16em] text-[#bddf57] transition hover:bg-black">
+                  <button className="rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" type="submit">
                     Generar link público
                   </button>
                 </form>
-                <p className="mt-2 text-xs text-black/50">
+                <p className="mt-2 text-xs text-zinc-500 dark:text-white/50">
                   Crea un enlace de solo lectura para mandarle esta demo a {selectedStore.name} sin darle acceso al panel.
                 </p>
               </div>
@@ -149,42 +172,42 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
         ) : null}
 
         {!data ? (
-          <div className="mt-6 rounded-[2rem] border border-black/10 bg-white p-8 text-center text-sm text-black/55">
+          <div className="mt-6 rounded-2xl border border-black/10 bg-white p-8 text-center text-sm text-zinc-500 dark:border-white/10 dark:bg-[#0c0c10] dark:text-white/55">
             No hay tiendas configuradas.
           </div>
         ) : (
           <>
-            <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[8px_8px_0_#17150f]">
-              <div className="flex flex-wrap items-end justify-between gap-3">
+            <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
+              <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                  <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">
-                    Posicion competitiva de {selectedStore!.name}
+                  <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">
+                    Posición competitiva de {selectedStore!.name}
                   </p>
-                  <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">
+                  <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
                     {data.positions.length} productos comparables
                   </h2>
                 </div>
-                 <div className="grid grid-cols-4 gap-2 text-center text-sm sm:min-w-[22rem]">
-                   <Stat label="Bajo mediana" value={data.summary.cheapest} />
-                   <Stat label="En mediana" value={data.summary.tied} />
-                   <Stat label="Sobre mediana" value={data.summary.overpriced} />
-                   <Stat label="Clics 30d" value={data.clicks.last30Days} />
-                 </div>
+                <div className="grid grid-cols-2 gap-2.5 text-sm sm:min-w-[24rem] sm:grid-cols-4">
+                  <Stat label="Bajo mediana" value={data.summary.cheapest} highlight />
+                  <Stat label="En mediana" value={data.summary.tied} />
+                  <Stat label="Sobre mediana" value={data.summary.overpriced} />
+                  <Stat label="Clics 30d" value={data.clicks.last30Days} />
+                </div>
               </div>
               {data.summary.overpriced > 0 ? (
-                <p className="mt-4 text-sm font-bold text-black/60">
+                <p className="mt-4 text-sm font-semibold text-zinc-600 dark:text-white/65">
                   Diferencia promedio sobre la mediana: {data.summary.avgGapPct.toFixed(1)}%
                 </p>
               ) : null}
               {data.summary.suspects > 0 ? (
-                <p className="mt-2 text-xs text-black/50">
+                <p className="mt-2 text-xs text-zinc-500 dark:text-white/50">
                   {data.summary.suspects} pares con diferencia mayor a {OUTLIER_RATIO}x quedan fuera del resumen
                   (probable repuesto/variante mal emparejado) — marcados como &quot;Revisar&quot; al final de la tabla.
                 </p>
               ) : null}
               {data.positions.length > 0 ? (
                 <a
-                  className="mt-4 inline-block rounded-full bg-[#17150f] px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-[#bddf57] transition hover:bg-black"
+                  className="mt-4 inline-flex items-center rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover"
                   href={`/interno/inteligencia-precios/export?store=${encodeURIComponent(selectedStore!.slug)}`}
                 >
                   Exportar CSV
@@ -192,14 +215,14 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
               ) : null}
 
               {data.positions.length > 0 ? (
-                <div className="mt-5 max-h-[60vh] overflow-auto rounded-2xl border border-black/10">
+                <div className="mt-5 max-h-[60vh] overflow-auto rounded-xl border border-black/10 dark:border-white/10">
                   <table className="min-w-full border-collapse text-left text-sm">
-                    <thead className="sticky top-0 z-10 bg-[#17150f] text-[#f8f4df]">
+                    <thead className="sticky top-0 z-10 bg-[#09090d] text-white">
                       <tr>
-                        <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Producto</th>
-                        <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Tu precio</th>
-                        <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Mediana / mínimo</th>
-                        <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Estado</th>
+                        <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Producto</th>
+                        <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Tu precio</th>
+                        <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Mediana / mínimo</th>
+                        <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Estado</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -207,30 +230,30 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
                         const gap = row.myPrice - row.marketMedianPrice;
                         const status = positionStatus(row);
                         const statusClass = row.suspect
-                          ? "bg-amber-500/10 text-amber-700 border-amber-500/30"
+                          ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
                           : gap > 0
-                            ? "bg-red-500/10 text-red-600 border-red-500/20"
+                            ? "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
                             : gap < 0
-                              ? "bg-[#bddf57]/30 text-[#17150f] border-[#bddf57]"
-                              : "bg-black/5 text-black/60 border-black/10";
+                              ? "border-accent/50 bg-accent/15 text-[#09090b] dark:bg-accent/15 dark:text-accent-text"
+                              : "border-black/10 bg-black/5 text-zinc-700 dark:border-white/10 dark:bg-white/5 dark:text-white/70";
 
                         return (
-                          <tr className="border-t border-black/10 odd:bg-black/[0.02]" key={row.productId}>
-                            <td className="px-3 py-2 align-top max-w-[320px] whitespace-normal break-words text-black/70">
+                          <tr className="border-t border-black/8 odd:bg-black/[0.02] dark:border-white/8 dark:odd:bg-white/[0.02]" key={row.productId}>
+                            <td className="max-w-[320px] whitespace-normal break-words px-3 py-2.5 align-top text-zinc-800 dark:text-white/85">
                               {row.productPath ? (
-                                <a className="underline decoration-black/20 underline-offset-2 hover:text-black hover:decoration-[#bddf57]" href={row.productPath} rel="noreferrer" target="_blank">
+                                <Link className="underline decoration-black/25 underline-offset-2 hover:decoration-accent dark:decoration-white/25" href={row.productPath} rel="noreferrer" target="_blank">
                                   {row.productName}
-                                </a>
+                                </Link>
                               ) : (
                                 row.productName
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top font-bold text-black/70">{formatPrice(row.myPrice)}</td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top text-black/70">
-                              {formatPrice(row.marketMedianPrice)} <span className="text-black/40">/ {formatPrice(row.bestOtherPrice)} ({row.bestOtherStore})</span>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono font-bold tabular-nums">{formatPrice(row.myPrice)}</td>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono tabular-nums text-zinc-700 dark:text-white/75">
+                              {formatPrice(row.marketMedianPrice)} <span className="text-zinc-500 dark:text-white/45">/ {formatPrice(row.bestOtherPrice)} ({row.bestOtherStore})</span>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top">
-                              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.1em] ${statusClass}`}>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                              <span className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold ${statusClass}`}>
                                 {status}
                                 {row.suspect
                                   ? ` ${(Math.max(row.myPrice, row.marketMedianPrice) / Math.min(row.myPrice, row.marketMedianPrice)).toFixed(1)}x`
@@ -246,93 +269,93 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
                   </table>
                 </div>
               ) : (
-                <p className="mt-5 text-sm text-black/55">
-                  Esta tienda no tiene productos comparables (con al menos otra tienda ofreciendolo) todavia.
+                <p className="mt-5 text-sm text-zinc-500 dark:text-white/55">
+                  Esta tienda no tiene productos comparables (con al menos otra tienda ofreciéndolo) todavía.
                 </p>
               )}
             </section>
 
-            <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[8px_8px_0_#17150f]">
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">Ultimos {ALERT_WINDOW_DAYS} dias</p>
-              <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">Alertas de undercut</h2>
+            <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
+              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">Últimos {ALERT_WINDOW_DAYS} días</p>
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Alertas de undercut</h2>
               {data.alerts.length > 0 ? (
-                <div className="mt-4 space-y-2">
+                <div className="mt-4 space-y-2.5">
                   {data.alerts.map((alert, index) => (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-500/20 bg-red-500/5 px-4 py-3" key={`${alert.productId}-${index}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/25 bg-red-500/5 px-4 py-3" key={`${alert.productId}-${index}`}>
                       <div>
                         {alert.productPath ? (
-                          <a className="font-bold text-black/80 underline decoration-black/20 underline-offset-2 hover:text-black hover:decoration-[#bddf57]" href={alert.productPath} rel="noreferrer" target="_blank">
+                          <Link className="font-semibold text-[#09090b] underline decoration-black/25 underline-offset-2 hover:decoration-accent dark:text-white dark:decoration-white/25" href={alert.productPath} rel="noreferrer" target="_blank">
                             {alert.productName}
-                          </a>
+                          </Link>
                         ) : (
-                          <p className="font-bold text-black/80">{alert.productName}</p>
+                          <p className="font-semibold">{alert.productName}</p>
                         )}
-                        <p className="text-xs text-black/50">
-                          {alert.competitorStore} bajo de {formatPrice(alert.previousPrice)} a {formatPrice(alert.newPrice)} · {formatShortDate(alert.recordedAt)}
+                        <p className="text-xs text-zinc-600 dark:text-white/55">
+                          {alert.competitorStore} bajó de {formatPrice(alert.previousPrice)} a {formatPrice(alert.newPrice)} · {formatShortDate(alert.recordedAt)}
                         </p>
                       </div>
-                      <span className="rounded-full bg-red-500/10 px-3 py-1 text-xs font-black text-red-600">
+                      <span className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-1 font-mono text-xs font-bold text-red-700 dark:text-red-300">
                         Tu precio: {formatPrice(alert.myPrice)}
                       </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="mt-4 text-sm text-black/55">
-                  Ningun competidor te bajo el precio en los ultimos {ALERT_WINDOW_DAYS} dias.
+                <p className="mt-4 text-sm text-zinc-500 dark:text-white/55">
+                  Ningún competidor te bajó el precio en los últimos {ALERT_WINDOW_DAYS} días.
                 </p>
               )}
             </section>
 
             {gap ? (
-              <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[8px_8px_0_#17150f]">
-                <div className="flex flex-wrap items-end justify-between gap-3">
+              <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
+                <div className="flex flex-wrap items-end justify-between gap-4">
                   <div>
-                    <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">
+                    <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">
                       Lo observado en varias tiendas y no detectado aquí
                     </p>
-                    <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">Brecha de surtido</h2>
+                    <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Brecha de surtido</h2>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-center text-sm sm:min-w-72">
+                  <div className="grid grid-cols-3 gap-2.5 text-sm sm:min-w-72">
                     <Stat label={`En ${GAP_MIN_STORES}+ tiendas`} value={gap.summary.total} />
-                    <Stat label="En 4+ tiendas" value={gap.summary.wide} />
+                    <Stat label="En 4+ tiendas" value={gap.summary.wide} highlight />
                     <Stat label="Marcas ausentes" value={gap.summary.missingBrands} />
                   </div>
                 </div>
                 {gap.brands.length > 0 ? (
-                  <div className="mt-5 max-h-[60vh] overflow-auto rounded-2xl border border-black/10">
+                  <div className="mt-5 max-h-[60vh] overflow-auto rounded-xl border border-black/10 dark:border-white/10">
                     <table className="min-w-full border-collapse text-left text-sm">
-                      <thead className="sticky top-0 z-10 bg-[#17150f] text-[#f8f4df]">
+                      <thead className="sticky top-0 z-10 bg-[#09090d] text-white">
                         <tr>
-                          <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Marca</th>
-                          <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Productos</th>
-                          <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">En 4+</th>
-                          <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Desde</th>
-                          <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]">Categorias</th>
+                          <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Marca</th>
+                          <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Productos</th>
+                          <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">En 4+</th>
+                          <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Desde</th>
+                          <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" scope="col">Categorías</th>
                         </tr>
                       </thead>
                       <tbody>
                         {gap.brands.map((brand) => (
-                          <tr className="border-t border-black/10 odd:bg-black/[0.02]" key={brand.brandKey}>
-                            <td className="px-3 py-2 align-top font-bold text-black/80">
+                          <tr className="border-t border-black/8 odd:bg-black/[0.02] dark:border-white/8 dark:odd:bg-white/[0.02]" key={brand.brandKey}>
+                            <td className="px-3 py-2.5 align-top font-semibold">
                               {brand.brandName}
                               {!brand.carriedByStore ? (
-                                <span className="ml-2 whitespace-nowrap rounded-full border border-[#bddf57] bg-[#bddf57]/30 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.1em]">
-                                  marca no detectada
+                                <span className="ml-2 whitespace-nowrap rounded-md bg-accent px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-accent-foreground">
+                                  no detectada
                                 </span>
                               ) : null}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top font-bold text-black/70">{brand.products}</td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top text-black/70">{brand.wideProducts}</td>
-                            <td className="whitespace-nowrap px-3 py-2 align-top text-black/70">{formatPrice(brand.minPrice)}</td>
-                            <td className="px-3 py-2 align-top text-xs text-black/50">{summarizeCategories(brand.categories)}</td>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono font-bold tabular-nums">{brand.products}</td>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono tabular-nums text-zinc-600 dark:text-white/70">{brand.wideProducts}</td>
+                            <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono tabular-nums text-zinc-600 dark:text-white/70">{formatPrice(brand.minPrice)}</td>
+                            <td className="px-3 py-2.5 align-top text-xs text-zinc-500 dark:text-white/55">{summarizeCategories(brand.categories)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 ) : (
-                  <p className="mt-4 text-sm text-black/55">
+                  <p className="mt-4 text-sm text-zinc-500 dark:text-white/55">
                     Esta tienda no tiene brecha: vende todo lo que venden {GAP_MIN_STORES}+ competidores.
                   </p>
                 )}
@@ -340,16 +363,17 @@ export default async function InteligenciaPreciosPage({ searchParams }: Intelige
             ) : null}
           </>
         )}
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value, highlight = false }: { label: string; value: number; highlight?: boolean }) {
   return (
-    <div className="rounded-2xl bg-[#bddf57] px-4 py-3 text-[#17150f]">
-      <span className="block text-2xl font-black">{value}</span>
-      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-black/50">{label}</span>
+    <div className="relative overflow-hidden rounded-xl border border-black/10 bg-[#f6f6f3] px-3.5 py-3 pl-4 dark:border-white/10 dark:bg-[#14141a]">
+      {highlight ? <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-accent" /> : null}
+      <span className={`block font-mono text-2xl font-extrabold tabular-nums ${highlight ? "text-[#09090b] dark:text-accent-text" : "text-[#09090b] dark:text-white"}`}>{value}</span>
+      <span className="mt-0.5 block text-[11px] font-semibold text-zinc-500 dark:text-white/55">{label}</span>
     </div>
   );
 }

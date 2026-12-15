@@ -44,15 +44,23 @@ export function BasketWorkspace() {
   const [shared, setShared] = useState<SharedBasketState | null>(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const syncSharedHash = () => {
       const parsed = parseBasketShareFragment(window.location.hash);
       if (parsed.payload) {
         setShared({ payload: parsed.payload, errors: parsed.errors });
       } else if (parsed.errors.length > 0) {
+        setShared(null);
         setShareStatus(parsed.errors.join(" "));
+      } else {
+        setShared(null);
       }
-    }, 0);
-    return () => window.clearTimeout(timer);
+    };
+    const timer = window.setTimeout(syncSharedHash, 0);
+    window.addEventListener("hashchange", syncSharedHash);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", syncSharedHash);
+    };
   }, []);
 
   const items = useMemo(() => basket.items.map(normalizeBasketItem), [basket.items]);
@@ -65,6 +73,12 @@ export function BasketWorkspace() {
     return items.map((item) => byId.get(item.id)).filter((product): product is BasketProduct => Boolean(product));
   }, [catalog.products, items]);
   const productById = useMemo(() => new Map(orderedProducts.map((product) => [product.id, product])), [orderedProducts]);
+  const productNamesById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of items) map.set(item.id, item.title);
+    for (const product of orderedProducts) map.set(product.id, product.name);
+    return map;
+  }, [items, orderedProducts]);
   const quantities = useMemo(() => new Map(items.map((item) => [item.id, getBasketQuantity(item)])), [items]);
   const calculation = useMemo(
     () => calculateBasket(orderedProducts, { quantities, shipping: shippingCollection.items }),
@@ -150,7 +164,10 @@ export function BasketWorkspace() {
       } else {
         throw new Error("clipboard-unavailable");
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
       setShareStatus("No se pudo compartir. Inténtalo nuevamente.");
     }
   }
@@ -275,7 +292,14 @@ export function BasketWorkspace() {
           <section className="mt-8 rounded-3xl border border-slate-200 bg-white/85 p-5 shadow-sm dark:border-white/10 dark:bg-[#0c0c10]/85 sm:p-6">
             <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="font-mono text-[11px] font-black uppercase tracking-[0.2em] text-accent-text">Tres estrategias</p><h2 className="mt-2 text-2xl font-black tracking-tight">Elige según tu prioridad</h2></div><p className="text-xs text-slate-500 dark:text-white/45">Stock y precios se vuelven a consultar al abrir la canasta.</p></div>
             <div className="mt-5 grid gap-4 xl:grid-cols-3">
-              {displayedStrategies.map((strategy) => <StrategyCard key={strategy.key} strategy={strategy} recommended={strategy.aliases.includes(calculation.recommendedStrategy ?? "lowest-subtotal")} />)}
+              {displayedStrategies.map((strategy) => (
+                <StrategyCard
+                  key={strategy.key}
+                  productNamesById={productNamesById}
+                  recommended={strategy.aliases.includes(calculation.recommendedStrategy ?? "lowest-subtotal")}
+                  strategy={strategy}
+                />
+              ))}
             </div>
           </section>
 
@@ -320,7 +344,7 @@ function calculateSavings(strategy: BasketStrategyPlan | undefined, singleStore:
 }
 
 function EmptyBasket({ storageError, compact = false }: { storageError: string; compact?: boolean }) {
-  return <div className={`rounded-3xl border border-dashed border-slate-300 bg-white/80 p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]/80 ${compact ? "p-6" : ""}`}><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent/15 text-accent-text"><span className="text-2xl">🛒</span></div><h2 className="mt-5 text-2xl font-black">Tu canasta está vacía</h2><p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600 dark:text-white/55">Agrega productos comparables desde el catálogo o desde una ficha de producto para comenzar.</p>{storageError ? <p aria-live="polite" className="mt-3 text-sm font-bold text-red-600 dark:text-red-300">{storageError}</p> : null}{!compact ? <Link className="mt-6 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-black uppercase tracking-wider text-[#070709]" href="/">Explorar catálogo</Link> : null}</div>;
+  return <div className={`rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center dark:border-white/15 dark:bg-[#0c0c10] ${compact ? "p-6" : ""}`}><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent text-accent-foreground"><svg aria-hidden="true" className="size-6" fill="none" viewBox="0 0 24 24"><path d="M3 5h2l1.6 10.2a2 2 0 0 0 2 1.7h7.8a2 2 0 0 0 1.9-1.4L20 8H6m4 13h.01M17 21h.01" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" /></svg></div><h2 className="mt-5 font-display text-2xl font-extrabold">Tu canasta está vacía</h2><p className="mx-auto mt-3 max-w-md text-sm leading-6 text-zinc-600 dark:text-white/55">Agrega productos comparables desde el catálogo o desde una ficha de producto para comenzar.</p>{storageError ? <p aria-live="polite" className="mt-3 text-sm font-bold text-red-600 dark:text-red-300">{storageError}</p> : null}{!compact ? <Link className="mt-6 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" href="/">Explorar catálogo</Link> : null}</div>;
 }
 
 function SummaryCard({ label, value, accent = false }: { label: string; value: string; accent?: boolean }) {
@@ -337,9 +361,10 @@ function ShippingSettings({ stores, settings, onChange }: { stores: BasketStoreT
   return <div className="space-y-3">{stores.map((store) => { const setting = settings.find((entry) => entry.storeSlug === store.storeSlug); return <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-white/[0.03]" key={store.storeId}><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-black">{store.storeName}</p><p className="text-xs text-slate-500 dark:text-white/45">{store.coveredCount}/{store.items.length} productos</p></div><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold text-slate-600 dark:text-white/60">Costo despacho (CLP)<input aria-label={`Costo de despacho para ${store.storeName}`} className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm dark:border-white/15 dark:bg-white/5" max={MAX_BASKET_SHIPPING_COST} min="0" onChange={(event) => onChange(store.storeSlug, "cost", event.target.value)} placeholder="Desconocido" type="number" value={setting ? String(setting.shippingCost) : ""} /></label><label className="text-xs font-bold text-slate-600 dark:text-white/60">Envío gratis desde (CLP)<input aria-label={`Umbral de envío gratis para ${store.storeName}`} className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm dark:border-white/15 dark:bg-white/5" disabled={!setting} max={MAX_BASKET_FREE_THRESHOLD} min="1" onChange={(event) => onChange(store.storeSlug, "threshold", event.target.value)} placeholder="Primero indica el costo" type="number" value={setting?.freeThreshold ? String(setting.freeThreshold) : ""} /></label></div></div>; })}</div>;
 }
 
-function StrategyCard({ strategy, recommended }: { strategy: BasketStrategyPlan; recommended: boolean }) {
+function StrategyCard({ strategy, recommended, productNamesById }: { strategy: BasketStrategyPlan; recommended: boolean; productNamesById: Map<number, string> }) {
   const labels = strategy.aliases.map(strategyLabel);
-  return <article className={`rounded-2xl border p-4 ${recommended ? "border-accent/50 bg-accent/10" : "border-slate-200 bg-slate-50/70 dark:border-white/10 dark:bg-white/[0.03]"}`}><div className="flex items-start justify-between gap-3"><div><div className="flex flex-wrap gap-1.5">{labels.map((label) => <span className="rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-slate-700 dark:border-white/15 dark:text-white/70" key={label}>{label}</span>)}</div><p className="mt-2 text-xs leading-5 text-slate-500 dark:text-white/45">{strategy.description}</p></div>{recommended ? <span className="shrink-0 rounded-lg border border-accent/40 bg-accent/15 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-slate-900 dark:text-accent-text">Recomendada</span> : null}</div><div className="mt-4"><PlanTotals plan={strategy} />{!strategy.optimal ? <p className="mt-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">Mejor opción calculada con límite de búsqueda; revisa alternativas.</p> : null}</div>{strategy.complete ? <div className="mt-4 space-y-2">{groupPlan(strategy.items).map((group) => <div className="flex items-center justify-between gap-3 text-xs" key={group.storeId}><span className="font-bold">{group.storeName} · {group.items.length} productos</span><span className="font-mono font-black">{formatPrice(group.items.reduce((sum, item) => sum + item.offer.price * item.quantity, 0))}</span></div>)}</div> : <p className="mt-4 text-xs font-bold text-slate-500 dark:text-white/45">Faltan: {strategy.missingProductIds.join(", ")}</p>}</article>;
+  const missingLabels = strategy.missingProductIds.map((id) => productNamesById.get(id) ?? `Producto #${id}`);
+  return <article className={`rounded-2xl border p-4 ${recommended ? "border-accent/50 bg-accent/10" : "border-slate-200 bg-slate-50/70 dark:border-white/10 dark:bg-white/[0.03]"}`}><div className="flex items-start justify-between gap-3"><div><div className="flex flex-wrap gap-1.5">{labels.map((label) => <span className="rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-slate-700 dark:border-white/15 dark:text-white/70" key={label}>{label}</span>)}</div><p className="mt-2 text-xs leading-5 text-slate-500 dark:text-white/45">{strategy.description}</p></div>{recommended ? <span className="shrink-0 rounded-lg border border-accent/40 bg-accent/15 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-slate-900 dark:text-accent-text">Recomendada</span> : null}</div><div className="mt-4"><PlanTotals plan={strategy} />{!strategy.optimal ? <p className="mt-2 text-[11px] font-bold text-amber-700 dark:text-amber-300">Mejor opción calculada con límite de búsqueda; revisa alternativas.</p> : null}</div>{strategy.complete ? <div className="mt-4 space-y-2">{groupPlan(strategy.items).map((group) => <div className="flex items-center justify-between gap-3 text-xs" key={group.storeId}><span className="font-bold">{group.storeName} · {group.items.length} productos</span><span className="font-mono font-black">{formatPrice(group.items.reduce((sum, item) => sum + item.offer.price * item.quantity, 0))}</span></div>)}</div> : <p className="mt-4 text-xs font-bold text-slate-500 dark:text-white/45">Faltan: {missingLabels.join(", ")}</p>}</article>;
 }
 
 function strategyLabel(id: BasketStrategyPlan["id"]) {

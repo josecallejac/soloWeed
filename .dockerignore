@@ -20,7 +20,15 @@ playwright-report
 test-results
 reports
 scratch
+docs
+plans
+tests
+assets
+scripts/__pycache__
+*.pyc
 prisma/*.db*
+prisma/*.sql
+!prisma/migrations/**/*.sql
 
 # Configuración local de agentes y editores.
 .agents

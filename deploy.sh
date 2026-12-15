@@ -15,24 +15,27 @@ IFS=$'\n\t'
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Capturar overrides explícitos del invocador antes de cargar .env
+CALLER_APP_IMAGE="${APP_IMAGE:-}"
+CALLER_SITE_URL="${NEXT_PUBLIC_SITE_URL:-}"
+CALLER_HEALTH_URL="${HEALTH_URL:-}"
+CALLER_ROLLBACK_SMOKE_URL="${ROLLBACK_SMOKE_URL:-}"
+CALLER_BACKUP_DIR="${SOLOWEED_BACKUP_DIR:-}"
+CALLER_BACKUP_RETENTION_COUNT="${SOLOWEED_BACKUP_RETENTION_COUNT:-}"
+
 ENV_FILE="${DEPLOY_ENV_FILE:-.env}"
 APP_SERVICE="${APP_SERVICE:-soloweed}"
 APP_CONTAINER="${APP_CONTAINER:-}"
 DB_CONTAINER="${DB_CONTAINER:-soloweed-db}"
 DB_SERVICE="${DB_SERVICE:-db}"
-APP_IMAGE="${APP_IMAGE:-soloweed-soloweed}"
-SITE_URL="${NEXT_PUBLIC_SITE_URL:-https://soloweed.store}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${APP_PORT:-8093}/api/health}"
-ROLLBACK_SMOKE_URL="${ROLLBACK_SMOKE_URL:-http://127.0.0.1:${APP_PORT:-8093}/}"
 HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-90}"
 BUILD_DATABASE_URL="${BUILD_DATABASE_URL:-}"
 DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-${TMPDIR:-/tmp}/soloweed-deploy.lock}"
+DISPATCH_LOCK_FILE="${PRICE_ALERT_DISPATCH_LOCK_FILE:-${TMPDIR:-/tmp}/soloweed-price-alerts-dispatch.lock}"
 EXPECTED_RELEASE_SHA="${EXPECTED_RELEASE_SHA:-}"
 SMOKE_PRODUCT_URL="${SMOKE_PRODUCT_URL:-}"
 BACKUP_SCRIPT="${BACKUP_SCRIPT:-$SCRIPT_DIR/scripts/ops/backup-postgres.sh}"
 RELEASE_VERIFY_SCRIPT="${RELEASE_VERIFY_SCRIPT:-$SCRIPT_DIR/scripts/ops/verify-release.sh}"
-BACKUP_DIR="${SOLOWEED_BACKUP_DIR:-/mnt/ollama_models/backups/soloweed}"
-BACKUP_RETENTION_COUNT="${SOLOWEED_BACKUP_RETENTION_COUNT:-7}"
 
 die() {
   printf 'ERROR: %s\n' "$1" >&2
@@ -51,25 +54,35 @@ exec 8>"$DEPLOY_LOCK_FILE"
 flock -n 8 || die "Ya hay otro deploy de soloWeed ejecutándose"
 
 # El .env solo vive en el servidor y nunca se imprime. Compose lo vuelve a
-# cargar mediante --env-file; aquí se necesita para construir la URL de sitio.
+# cargar mediante --env-file; aquí se necesita para resolver puertos y URLs.
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 set +a
+
+APP_IMAGE="${CALLER_APP_IMAGE:-${APP_IMAGE:-soloweed-soloweed}}"
+SITE_URL="${CALLER_SITE_URL:-${NEXT_PUBLIC_SITE_URL:-https://soloweed.store}}"
+HEALTH_URL="${CALLER_HEALTH_URL:-${HEALTH_URL:-http://127.0.0.1:${APP_PORT:-8093}/api/health}}"
+ROLLBACK_SMOKE_URL="${CALLER_ROLLBACK_SMOKE_URL:-${ROLLBACK_SMOKE_URL:-http://127.0.0.1:${APP_PORT:-8093}/}}"
+BACKUP_BASE_DIR="${CALLER_BACKUP_DIR:-${SOLOWEED_BACKUP_DIR:-/mnt/ollama_models/backups/soloweed}}"
+BACKUP_DIR="${BACKUP_BASE_DIR%/}/pre-deploy"
+BACKUP_RETENTION_COUNT="${CALLER_BACKUP_RETENTION_COUNT:-${SOLOWEED_BACKUP_RETENTION_COUNT:-7}}"
 
 EXPECTED_RELEASE_SHA="${EXPECTED_RELEASE_SHA:-$(git rev-parse HEAD)}"
 [[ "$EXPECTED_RELEASE_SHA" =~ ^[0-9a-f]{7,40}$ ]] || die "EXPECTED_RELEASE_SHA no parece una SHA de Git válida"
 SOLOWEED_BUILD_TIME="${SOLOWEED_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 export SOLOWEED_RELEASE_SHA="$EXPECTED_RELEASE_SHA" SOLOWEED_BUILD_TIME
 
-SITE_URL="${NEXT_PUBLIC_SITE_URL:-$SITE_URL}"
-ROLLBACK_SMOKE_URL="${ROLLBACK_SMOKE_URL:-http://127.0.0.1:${APP_PORT:-8093}/}"
 [[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL no está definida en $ENV_FILE"
 
 # La app usa db:5432 dentro de Compose. El build corre en el host y accede al
-# mismo PostgreSQL mediante el puerto publicado, sin pasar la credencial a Docker.
+# mismo PostgreSQL mediante la dirección y puerto publicados en docker-compose.
 DB_HOST_PORT="${POSTGRES_HOST_PORT:-5435}"
-BUILD_DATABASE_URL="${BUILD_DATABASE_URL:-${DATABASE_URL/db:5432/127.0.0.1:$DB_HOST_PORT}}"
+DB_HOST_ADDR="${POSTGRES_BIND_ADDRESS:-127.0.0.1}"
+if [[ "$DB_HOST_ADDR" == "0.0.0.0" || "$DB_HOST_ADDR" == "::" ]]; then
+  DB_HOST_ADDR="127.0.0.1"
+fi
+BUILD_DATABASE_URL="${BUILD_DATABASE_URL:-${DATABASE_URL/db:5432/${DB_HOST_ADDR}:${DB_HOST_PORT}}}"
 [[ "$BUILD_DATABASE_URL" != *"@db:5432/"* ]] || die "No se pudo adaptar DATABASE_URL para el build del host"
 
 export APP_IMAGE
@@ -81,13 +94,21 @@ printf '%s\n' 'Validando configuración Compose...'
 db_running="$(docker inspect --format '{{.State.Running}}' "$DB_CONTAINER" 2>/dev/null || true)"
 [[ "$db_running" == "true" ]] || die "El contenedor $DB_CONTAINER no está ejecutándose; no se iniciará una base nueva durante este deploy."
 
-printf '%s\n' 'Instalando dependencias para el build del host...'
-DATABASE_URL="$BUILD_DATABASE_URL" npm ci
+# Coordinar lock con el timer frecuente de despacho para que npm ci no borre
+# node_modules mientras corre una entrega de alertas en el host.
+mkdir -p -- "$(dirname -- "$DISPATCH_LOCK_FILE")"
+(
+  exec 7>"$DISPATCH_LOCK_FILE"
+  flock -w 120 7 || die "No se pudo adquirir lock de despacho de alertas antes de npm ci"
 
-printf '%s\n' 'Construyendo Next.js con Webpack en el host...'
-DATABASE_URL="$BUILD_DATABASE_URL" \
-NEXT_PUBLIC_SITE_URL="$SITE_URL" \
-npm run build
+  printf '%s\n' 'Instalando dependencias para el build del host...'
+  NODE_ENV=development DATABASE_URL="$BUILD_DATABASE_URL" npm ci --include=dev
+
+  printf '%s\n' 'Construyendo Next.js con Webpack en el host...'
+  DATABASE_URL="$BUILD_DATABASE_URL" \
+  NEXT_PUBLIC_SITE_URL="$SITE_URL" \
+  npm run build
+)
 
 app_container_ref() {
   if [[ -n "$APP_CONTAINER" ]]; then
@@ -176,6 +197,7 @@ verify_smoke_routes() {
   RELEASE_VERIFY_BASE_URL="$SITE_URL" \
   RELEASE_VERIFY_HEALTH_URL="$HEALTH_URL" \
   EXPECTED_RELEASE_SHA="$EXPECTED_RELEASE_SHA" \
+  RELEASE_REQUIRE_PUSH="${RELEASE_REQUIRE_PUSH:-0}" \
   bash "$RELEASE_VERIFY_SCRIPT"
 }
 

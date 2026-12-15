@@ -6,11 +6,12 @@ Este archivo es el punto de entrada para cualquier modelo, agente o persona que 
 
 1. `README.md` para contexto general del producto.
 2. `AGENTS.md` para instrucciones operativas resumidas.
-3. `docs/PROJECT_RULES.md` para invariantes del proyecto.
-4. `docs/RUNBOOK.md` para comandos exactos.
-5. `docs/SCRAPER_RULES.md` si vas a tocar scraping o fuentes.
-6. `docs/MATCHING_AND_SLUGS.md` si vas a tocar matching, catalogo, productos o URLs.
-7. `docs/DATA_MODEL.md` si vas a tocar Prisma, migraciones o persistencia.
+3. [docs/ORQUESTACION.md](ORQUESTACION.md) para el flujo de orquestación, roles y delegación entre agentes.
+4. `docs/PROJECT_RULES.md` para invariantes del proyecto.
+5. `docs/RUNBOOK.md` para comandos exactos.
+6. `docs/SCRAPER_RULES.md` si vas a tocar scraping o fuentes.
+7. `docs/MATCHING_AND_SLUGS.md` si vas a tocar matching, catalogo, productos o URLs.
+8. `docs/DATA_MODEL.md` si vas a tocar Prisma, migraciones o persistencia.
 
 ## Reglas No Negociables
 

@@ -12,13 +12,20 @@ export const metadata: Metadata = {
 
 export default function FavoriteListPage() {
   return (
-    <main className="min-h-screen overflow-hidden bg-white text-zinc-900 dark:bg-[#070709] dark:text-[#fafafa]">
+    <div className="min-h-screen overflow-x-clip bg-[#f6f6f3] text-[#09090b] dark:bg-[#050507] dark:text-[#fafafa]">
       <SiteHeader subtitle="Mi lista" />
-      <section className="mx-auto w-full max-w-7xl px-5 py-10 sm:px-8 lg:px-10 lg:py-16">
-        <div className="mb-8 max-w-2xl"><p className="font-mono text-xs font-black uppercase tracking-[0.24em] text-accent-text">Sin cuenta</p><h1 className="mt-3 text-4xl font-black tracking-[-0.05em] sm:text-5xl">Mi lista</h1><p className="mt-4 text-base leading-7 text-slate-600 dark:text-white/60">Guarda comparaciones para revisarlas después. La lista vive en este navegador y SoloWeed no almacena tus preferencias.</p></div>
+      <main id="main-content" className="mx-auto w-full max-w-7xl px-5 py-10 sm:px-8 lg:px-10 lg:py-14">
+        <div className="mb-8 max-w-2xl">
+          <p className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-accent-text">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
+            Sin cuenta
+          </p>
+          <h1 className="mt-2 font-display text-3xl font-extrabold tracking-[-0.035em] sm:text-5xl">Mi lista</h1>
+          <p className="mt-4 text-sm leading-6 text-zinc-600 sm:text-base dark:text-white/60">Guarda comparaciones para revisarlas después. La lista vive en este navegador y SoloWeed no almacena tus preferencias.</p>
+        </div>
         <FavoriteList />
-      </section>
+      </main>
       <SiteFooter />
-    </main>
+    </div>
   );
 }

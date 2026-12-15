@@ -1,0 +1,12 @@
+[Unit]
+Description=SoloWeed despacho y reintentos frecuentes de alertas de precio
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=__SOLOWEED_PROJECT_DIR__/.env
+
+[Service]
+Type=oneshot
+WorkingDirectory=__SOLOWEED_PROJECT_DIR__
+Environment=PRICE_ALERT_DELIVER_ONLY=1
+ExecStart=/bin/bash __SOLOWEED_PROJECT_DIR__/scripts/ops/run-price-alerts-scheduled.sh --deliver-only
+TimeoutStartSec=10m

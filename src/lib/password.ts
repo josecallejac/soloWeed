@@ -12,12 +12,18 @@ export async function hashPassword(password: string) {
 }
 
 export async function verifyPassword(password: string, passwordHash: string) {
-  const [salt, storedKey] = passwordHash.split(":");
+  const parts = passwordHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, storedKey] = parts;
 
-  if (!salt || !storedKey) return false;
+  if (!salt || !storedKey || !/^[0-9a-f]+$/i.test(storedKey) || storedKey.length !== KEY_LENGTH * 2) {
+    return false;
+  }
 
   const storedBuffer = Buffer.from(storedKey, "hex");
-  const derivedKey = (await scrypt(password, salt, storedBuffer.length)) as Buffer;
+  if (storedBuffer.length !== KEY_LENGTH) return false;
+
+  const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
 
   return storedBuffer.length === derivedKey.length && timingSafeEqual(storedBuffer, derivedKey);
 }

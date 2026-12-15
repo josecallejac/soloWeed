@@ -42,6 +42,13 @@ export function FavoriteList() {
     };
   }, []);
 
+  const favoriteIds = useMemo(() => favorites.map((item) => item.id), [favorites]);
+  const liveCatalog = useCatalogProducts(favoriteIds);
+  const liveProductsById = useMemo(
+    () => new Map(liveCatalog.products.map((product) => [product.id, product])),
+    [liveCatalog.products],
+  );
+
   const sharedIds = useMemo(() => shared?.payload.productIds ?? [], [shared]);
   const sharedCatalog = useCatalogProducts(sharedIds);
   const sharedProductsById = useMemo(
@@ -78,7 +85,10 @@ export function FavoriteList() {
       } else {
         throw new Error("clipboard-unavailable");
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
       setStatus("No se pudo compartir. Inténtalo nuevamente.");
     }
   }
@@ -133,12 +143,14 @@ export function FavoriteList() {
 
   if (favorites.length === 0 && !shared) {
     return (
-      <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]/80">
-        <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent/15 text-accent-text"><span className="text-2xl">♡</span></div>
-        <h1 className="mt-5 text-2xl font-black">Tu lista está vacía</h1>
-        <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600 dark:text-white/55">Guarda productos comparables desde el catálogo para volver a ellos sin crear una cuenta.</p>
-        {storageError || status ? <p aria-live="polite" className="mt-3 text-sm font-bold text-red-600 dark:text-red-300">{storageError || status}</p> : null}
-        <Link className="mt-6 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-black uppercase tracking-wider text-[#070709]" href="/">Explorar catálogo</Link>
+      <div className="rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]">
+        <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent text-accent-foreground">
+          <svg aria-hidden="true" className="size-6" fill="none" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" /></svg>
+        </div>
+        <h2 className="mt-5 font-display text-2xl font-extrabold">Tu lista está vacía</h2>
+        <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-zinc-600 dark:text-white/55">Guarda productos comparables desde el catálogo para volver a ellos sin crear una cuenta.</p>
+        {storageError ? <p aria-live="polite" className="mt-3 text-sm font-bold text-red-600 dark:text-red-300">{storageError}</p> : status ? <p aria-live="polite" className="mt-3 text-sm font-semibold text-zinc-600 dark:text-white/65">{status}</p> : null}
+        <Link className="mt-6 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" href="/">Explorar catálogo</Link>
       </div>
     );
   }
@@ -156,16 +168,23 @@ export function FavoriteList() {
         </div>
       {storageError || status ? <p aria-live="polite" className={`mb-4 text-xs font-bold ${storageError ? "text-red-600 dark:text-red-300" : "text-accent-text"}`}>{storageError || status}</p> : null}
         <div className="grid gap-4 md:grid-cols-2">
-        {favorites.map((favorite) => (
-          <article className="rounded-2xl border border-slate-200 bg-white/90 p-5 shadow-sm dark:border-white/10 dark:bg-[#0d0d12]/90" key={favorite.id}>
+        {favorites.map((favorite) => {
+          const liveProduct = liveProductsById.get(favorite.id);
+          const livePrices = liveProduct?.offers.filter((offer) => offer.price > 0) ?? [];
+          const liveInStock = livePrices.filter((offer) => offer.inStock);
+          const displayPrice = (liveInStock.length > 0 ? Math.min(...liveInStock.map((o) => o.price)) : livePrices.length > 0 ? Math.min(...livePrices.map((o) => o.price)) : favorite.price);
+          const displayStoreCount = liveProduct ? new Set(liveProduct.offers.map((offer) => offer.storeId)).size : favorite.storeCount;
+          return (
+          <article className="rounded-2xl border border-black/10 bg-white p-5 transition-colors dark:border-white/10 dark:bg-[#0c0c10]" key={favorite.id}>
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><p className="line-clamp-2 font-black">{favorite.title}</p><p className="mt-1 text-xs text-slate-500 dark:text-white/45">{favorite.category}{favorite.brand ? ` · ${favorite.brand}` : ""}</p></div>
+              <div className="min-w-0"><p className="line-clamp-2 font-display font-bold">{liveProduct?.name ?? favorite.title}</p><p className="mt-1 text-xs text-zinc-500 dark:text-white/45">{favorite.category}{favorite.brand ? ` · ${favorite.brand}` : ""}</p></div>
               <FavoriteButton item={favorite} compact />
             </div>
-            <div className="mt-5 flex items-end justify-between gap-3"><div><span className="block text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-white/35">Precio desde</span><span className="font-mono text-xl font-black">{favorite.price > 0 ? formatPrice(favorite.price) : "Sin precio"}</span></div><span className="text-xs text-slate-500 dark:text-white/45">{favorite.storeCount} tienda{favorite.storeCount === 1 ? "" : "s"}</span></div>
-            <Link className="mt-5 flex items-center justify-center rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-800 transition hover:border-accent dark:border-white/10 dark:bg-white/5 dark:text-white/80" href={favorite.href}>Abrir comparación →</Link>
+            <div className="mt-5 flex items-end justify-between gap-3"><div><span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 dark:text-white/40">{liveProduct ? "Precio actual desde" : "Precio referencial"}</span><span className="font-mono text-xl font-extrabold tabular-nums">{displayPrice > 0 ? formatPrice(displayPrice) : "Sin precio"}</span></div><span className="font-mono text-xs text-zinc-500 dark:text-white/50">{displayStoreCount} tienda{displayStoreCount === 1 ? "" : "s"}</span></div>
+            <Link className="mt-5 flex items-center justify-center rounded-xl border border-black/12 bg-[#f6f6f3] px-4 py-3 text-xs font-bold text-zinc-800 transition-colors hover:border-accent hover:bg-accent hover:text-accent-foreground dark:border-white/10 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground" href={liveProduct?.href ?? favorite.href}>Abrir comparación →</Link>
           </article>
-        ))}
+          );
+        })}
         </div>
       </> : null}
     </div>

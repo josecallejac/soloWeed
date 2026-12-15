@@ -14,6 +14,8 @@ export type AnalyticsEventPayloads = {
   "favorito-eliminado": { categoria: string; producto_id: number };
   "lista-compartida": { cantidad: number; metodo: "nativo" | "portapapeles" };
   "lista-importada": { cantidad: number; modo: "reemplazar" | "mezclar"; omitidos: number };
+  "push-alertas-activado": { alertas: number };
+  "push-alertas-desactivado": { alertas: number };
   "sugerencia-elegida": { tipo: "categoría" | "marca" | "producto" };
 };
 

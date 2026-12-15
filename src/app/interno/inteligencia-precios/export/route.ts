@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
+import { formatCsvCell } from "@/lib/csv";
 import { prisma } from "@/lib/prisma";
 import { SITE_URL } from "@/lib/site";
 import { getPriceIntelligence, positionStatus } from "../data";
@@ -10,11 +11,6 @@ export const dynamic = "force-dynamic";
 // archivo con columnas y acentos correctos sin pasar por el asistente.
 const SEPARATOR = ";";
 const BOM = String.fromCharCode(0xfeff);
-
-function csvValue(value: string | number) {
-  const text = String(value);
-  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
 
 export async function GET(request: Request) {
   await requireAdmin();
@@ -28,7 +24,7 @@ export async function GET(request: Request) {
   const data = await getPriceIntelligence(store.id);
   const lines = [
     ["Producto", "Tu precio", "Mediana competencia", "Mínimo competencia", "Tienda mínimo", "Posición", "Tiendas", "Estado", "Diferencia vs mediana", "Diferencia %", "Clics tienda 30d", "Clics previos 30d", "Ficha"]
-      .map(csvValue)
+      .map(formatCsvCell)
       .join(SEPARATOR),
   ];
 
@@ -50,7 +46,7 @@ export async function GET(request: Request) {
         data.clicks.previous30Days,
         row.productPath ? new URL(row.productPath, SITE_URL).toString() : "",
       ]
-        .map(csvValue)
+        .map(formatCsvCell)
         .join(SEPARATOR)
     );
   }

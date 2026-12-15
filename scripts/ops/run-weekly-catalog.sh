@@ -12,10 +12,10 @@ PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ENV_FILE="${DEPLOY_ENV_FILE:-$PROJECT_DIR/.env}"
 COMPOSE_FILE="${COMPOSE_FILE:-$PROJECT_DIR/docker-compose.yml}"
 RUN_DIR="${SCRAPE_RUN_DIR:-$PROJECT_DIR/reports/scrape-runs}"
+CALLER_BACKUP_DIR="${BACKUP_DIR:-${SOLOWEED_BACKUP_DIR:-}}"
+CALLER_BACKUP_RETENTION_COUNT="${BACKUP_RETENTION_COUNT:-${SOLOWEED_BACKUP_RETENTION_COUNT:-}}"
 LOCK_FILE="${SCRAPE_LOCK_FILE:-${TMPDIR:-/tmp}/soloweed-catalog-weekly.lock}"
 BACKUP_SCRIPT="${BACKUP_SCRIPT:-$PROJECT_DIR/scripts/ops/backup-postgres.sh}"
-BACKUP_DIR="${BACKUP_DIR:-${SOLOWEED_BACKUP_DIR:-/mnt/ollama_models/backups/soloweed}}"
-BACKUP_RETENTION_COUNT="${BACKUP_RETENTION_COUNT:-${SOLOWEED_BACKUP_RETENTION_COUNT:-7}}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG_FILE="$RUN_DIR/weekly-$STAMP.log"
 PROTECTED_SNAPSHOT="$RUN_DIR/protected-links-$STAMP.json"
@@ -45,9 +45,17 @@ set -a
 . "$ENV_FILE"
 set +a
 
+BACKUP_BASE_DIR="${CALLER_BACKUP_DIR:-${SOLOWEED_BACKUP_DIR:-/mnt/ollama_models/backups/soloweed}}"
+BACKUP_DIR="${BACKUP_BASE_DIR%/}/pre-scrape"
+BACKUP_RETENTION_COUNT="${CALLER_BACKUP_RETENTION_COUNT:-${SOLOWEED_BACKUP_RETENTION_COUNT:-7}}"
+
 [[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL no esta definida en $ENV_FILE"
 DB_HOST_PORT="${POSTGRES_HOST_PORT:-5435}"
-HOST_DATABASE_URL="${DATABASE_URL/db:5432/127.0.0.1:$DB_HOST_PORT}"
+DB_HOST_ADDR="${POSTGRES_BIND_ADDRESS:-127.0.0.1}"
+if [[ "$DB_HOST_ADDR" == "0.0.0.0" || "$DB_HOST_ADDR" == "::" ]]; then
+  DB_HOST_ADDR="127.0.0.1"
+fi
+HOST_DATABASE_URL="${DATABASE_URL/db:5432/${DB_HOST_ADDR}:${DB_HOST_PORT}}"
 export DATABASE_URL="$HOST_DATABASE_URL"
 
 mkdir -p -- "$RUN_DIR" "$(dirname -- "$LOCK_FILE")"
@@ -92,6 +100,7 @@ set -e
 
 find "$RUN_DIR" -maxdepth 1 -type f -name 'weekly-*.log' -mtime +30 -delete
 find "$RUN_DIR" -maxdepth 1 -type f -name 'protected-links-*.json' -mtime +30 -delete
+find "$RUN_DIR" -maxdepth 1 -type f -name 'scrape-*.json' -mtime +30 -delete
 
 if (( scrape_status != 0 )); then
   printf 'ERROR: catalog:weekly termino con codigo %s\n' "$scrape_status" >&2

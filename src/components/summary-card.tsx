@@ -7,18 +7,17 @@ type SummaryCardProps = {
 export function SummaryCard({ label, value, variant = "dark" }: SummaryCardProps) {
   if (variant === "light") {
     return (
-      <div className="flex items-center justify-between gap-4 rounded-xl bg-slate-50 dark:bg-[#0c0c10]/75 border border-slate-200 dark:border-white/10 px-4 py-3 backdrop-blur-md transition-all duration-300 hover:border-slate-300 dark:hover:border-white/20">
-        <dt className="font-bold text-slate-500 dark:text-white/50 font-mono text-xs uppercase tracking-widest">{label}</dt>
-        <dd className="text-right font-mono font-black text-slate-900 dark:text-white">{value}</dd>
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-black/8 bg-[#f6f6f3] px-4 py-3 transition-colors dark:border-white/8 dark:bg-[#14141a]">
+        <dt className="min-w-0 text-xs font-semibold text-zinc-500 dark:text-white/55">{label}</dt>
+        <dd className="shrink-0 whitespace-nowrap text-right font-mono text-xs font-bold tabular-nums text-[#09090b] dark:text-white">{value}</dd>
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0c0c10]/80 p-5 shadow-lg dark:shadow-xl backdrop-blur-md transition-all duration-300 hover:border-slate-300 dark:hover:border-white/20">
-      <span className="block text-xs font-black uppercase tracking-[0.18em] text-slate-900 dark:text-accent-text font-mono">{label}</span>
-      <span className="mt-2 block text-2xl sm:text-3xl font-black font-display tracking-tight text-slate-900 dark:text-white">{value}</span>
+    <div className="rounded-2xl border border-black/10 bg-white p-4 transition-colors dark:border-white/10 dark:bg-[#0c0c10]">
+      <span className="block text-xs font-semibold text-zinc-500 dark:text-white/55">{label}</span>
+      <span className="mt-1.5 block font-display text-xl font-extrabold tracking-tight text-[#09090b] sm:text-2xl dark:text-white">{value}</span>
     </div>
   );
 }
-

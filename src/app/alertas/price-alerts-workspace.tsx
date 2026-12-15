@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PushAlertsManager } from "@/components/push-alerts-manager";
 import { useCatalogProducts } from "@/hooks/use-catalog-products";
 import { useStoredCollection } from "@/hooks/use-stored-collection";
 import { trackAnalytics } from "@/lib/analytics";
 import type { BasketProduct } from "@/lib/basket";
 import { formatPrice } from "@/lib/format";
-import { MAX_PRICE_ALERTS, PRICE_ALERTS_COLLECTION, type PriceAlert } from "@/lib/price-alerts";
+import { MAX_PRICE_ALERTS, MAX_PRICE_ALERT_TARGET, PRICE_ALERTS_COLLECTION, type PriceAlert } from "@/lib/price-alerts";
 
 export function PriceAlertsWorkspace() {
   const { isReady, items: alerts, storageError, update } = useStoredCollection(PRICE_ALERTS_COLLECTION);
@@ -62,7 +63,9 @@ export function PriceAlertsWorkspace() {
 
   if (alerts.length === 0) {
     return (
-      <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]/80">
+      <div>
+        <PushAlertsManager alerts={alerts} />
+        <div className="rounded-3xl border border-dashed border-slate-300 bg-white/80 p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]/80">
         <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent/15 text-accent-text">
           <svg aria-hidden="true" className="size-7" fill="none" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" /></svg>
         </div>
@@ -70,6 +73,7 @@ export function PriceAlertsWorkspace() {
         <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-600 dark:text-white/55">Abre una ficha de producto y pulsa “Avisarme” para definir tu precio objetivo.</p>
         {storageError ? <p aria-live="polite" className="mt-3 text-sm font-bold text-red-600 dark:text-red-300">{storageError}</p> : null}
         <Link className="mt-6 inline-flex rounded-xl bg-accent px-5 py-3 text-xs font-black uppercase tracking-wider text-[#070709]" href="/">Explorar catálogo</Link>
+        </div>
       </div>
     );
   }
@@ -84,6 +88,7 @@ export function PriceAlertsWorkspace() {
         <Link className="text-xs font-black uppercase tracking-wider text-slate-500 hover:text-accent-text dark:text-white/45" href="/">Agregar desde catálogo →</Link>
       </div>
       {error ? <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-200"><span>{error}</span><button className="rounded-lg border border-current px-3 py-1.5 text-[10px] font-black uppercase tracking-wider" onClick={retry} type="button">Reintentar</button></div> : null}
+      <PushAlertsManager alerts={alerts} />
       <div className="grid gap-4 md:grid-cols-2">
         {alerts.map((alert) => (
           <AlertCard
@@ -124,7 +129,7 @@ function AlertCard({
   function saveTarget(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const targetPrice = Number(target);
-    if (!Number.isInteger(targetPrice) || targetPrice <= 0) {
+    if (!Number.isInteger(targetPrice) || targetPrice <= 0 || targetPrice > MAX_PRICE_ALERT_TARGET) {
       setValidationMessage("Ingresa un precio objetivo válido.");
       return;
     }

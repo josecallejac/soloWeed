@@ -1,10 +1,20 @@
 # AGENTS.md
 
+## Orquestación y Roles
+
+Para el flujo operativo completo, consulta [docs/ORQUESTACION.md](docs/ORQUESTACION.md).
+
+- **Roles permanentes**:
+  - **Codex**: Explora, planifica, delega por Herdr, inspecciona cambios y verifica independientemente. Codex no sustituye al ejecutor por conveniencia.
+  - **Gemini 3.8 Flash High**: Implementa código, documentación y pruebas asignadas vía Antigravity (`agy`).
+- **Ciclo por tarea**: Una implementación inicial y hasta dos correcciones (máximo 3 rondas). Si tras tres rondas no se cumplen los criterios, se reporta bloqueo con evidencia.
+- **Protocolo de entrega**: No aceptar estados como "idle", "done" ni reportes genéricos de "envío exitoso" como entrega. Toda entrega requiere el marcador formal `ENTREGA_SOLOWEED_<TAREA>_R<N>` con detalle de archivos, cambios, pruebas y limitaciones.
+
 ## Comandos
 - **Inicio y Cierre de Sesión**: Si el usuario escribe exactamente "Inicio soloweed", detén tus tareas y ejecuta estrictamente el flujo definido en `.claude/commands/iniciar.md`. Si escribe exactamente "Cerrar soloweed", ejecuta el flujo de `.claude/commands/cerrar.md`. Trata estas frases como comandos de sistema absolutos.
 - Usa `npm`; `package-lock.json` es el lockfile. `npm install` ejecuta `prisma generate` mediante `postinstall`.
 - Desarrollo y build deben usar los scripts existentes con Webpack: `npm run dev` y `npm run build`. No cambies a Turbopack sin resolver primero la externalizacion de Prisma.
-- Verifica cambios de app con `npm run lint` y `npm run build`. Los tests se ejecutan con `npm run test` (corre `tests/password.test.ts`, `tests/export-catalog-audit.test.ts`, `tests/matching.test.ts` y `tests/catalog.test.ts` via `tsx --test`). Para un solo archivo: `npx tsx --test tests/matching.test.ts`.
+- Verifica cambios de app con `npm run lint` y `npm run build`. Los tests unitarios se ejecutan con `npm run test` (descubre y corre todos los `tests/*.test.ts` mediante `scripts/run-tests.mjs` + `tsx --test`). Para un solo archivo: `npx tsx --test tests/matching.test.ts`.
 - Setup de Prisma: configura `DATABASE_URL` con el PostgreSQL del servidor casero. La base ya está migrada: no ejecutes `prisma migrate` ni recrees datos durante un deploy normal.
 - **La base ACTIVA es la que diga `DATABASE_URL` en `.env`**: es el **PostgreSQL local del servidor casero**, y `schema.prisma` declara `provider = "postgresql"`. Scraping y curación corren contra datos vivos: **todo script que ejecutes toca producción**. Los `.db` de `prisma/` son respaldos históricos de solo lectura; nunca los consultes ni asumas SQLite. Los snapshots son dumps JSON vía `pg-snapshot.ts` (`snapshot-save.ps1`/`snapshot-restore.ps1`).
 - Scraping: `npm run scrape`. Para una corrida rapida en PowerShell usa `$env:SCRAPE_LIMIT_PER_STORE="20"; $env:SCRAPE_DELAY_MS="100"; npm run scrape`; agrega `$env:SCRAPE_STORES="astrogrowshop"` para apuntar a tiendas especificas.
@@ -16,7 +26,7 @@
 - Esta es una app Next.js App Router. El catalogo home esta en `src/app/page.tsx`; el detalle comparativo esta en `src/app/productos/[...slug]/page.tsx` y soporta `/productos/<slug>` y `/productos/<brandKey>/<modelSlug>`.
 - Prisma es la capa de datos: `Store -> Offer -> PriceHistory`, con `Offer.productId -> Product` opcional. Usa el singleton de `src/lib/prisma.ts`.
 - `scripts/scrape.ts` concentra configuracion de tiendas, descubrimiento de URLs candidatas, clasificacion de productos, persistencia y creacion de historial de precios.
-- El scraper actualmente apunta a Astro Growshop, Fumetas, Piranha y GrowBarato Chile. Piranha/GrowBarato son PrestaShop y solo deben persistir URLs de producto `.html`; URLs de categoria o marca deben limpiarse como ofertas obsoletas.
+- El scraper actualmente apunta a 6 growshops: Astro Growshop, Fumetas, Piranha, GrowBarato Chile, Kushbreak y Friendly Grow. Piranha y GrowBarato son PrestaShop y solo deben persistir URLs de producto `.html`; URLs de categoria o marca deben limpiarse como ofertas obsoletas.
 
 ## Flujo Por Tipo De Cambio
 - Cambios UI o rutas Next.js: revisa `src/app/page.tsx`, `src/app/productos/[...slug]/page.tsx` y componentes relacionados; verifica con `npm run lint` y `npm run build`.
@@ -53,7 +63,7 @@
 - En `Repuestos para bongs y vaporizadores`, el home debe mostrar solo grupos curados con `productId` compartido. La curacion prioriza familia (`bowl`, `diffuser`, `ash-catcher`, `screen-set`, `dosing-capsules`, `cooling-unit`, `mouthpiece`, `charger`, `tip`, `volcano-part`), marca real, modelo/linea (`honeycomb`, `perlas`, `screen`, `saber-tip`, `flat-mouthpiece`, `crafty-car-charger`, `mighty-plus-usb-c-supercharger`, etc.), medidas (`14mm`, `18mm`, angulo, largo) y cantidad (`1u`, `2u`, `3u`, `40u`). No mezcles repuestos con bongs/pipas/vaporizadores completos, ni packs con unidades sueltas, ni variantes como `con tampon` con capsulas normales.
 - Para mejorar comparables, prioriza buscar coincidencias multi-tienda dentro de una categoria concreta antes de relajar reglas globales. Ejemplo: en `Pipas`, busca primero marcas/modelos presentes en 2, 3 o 4 growshops y solo luego ajusta normalizacion o seeds para esos candidatos seguros.
 - Si solo hay una tienda u oferta equivalente, el detalle debe mostrar igualmente el comparador con esa oferta; no ocultes la grilla por falta de una segunda tienda.
-- El matcher fuzzy en `src/app/productos/[...slug]/page.tsx` usa marcas conocidas, compatibilidad de categorias, descriptores, tamanos, variantes e identificadores. Actualiza esas constantes al agregar marcas o categorias nuevas.
+- El matcher fuzzy del detalle vive en `src/lib/product-detail-matching.ts` (consumido por `src/app/productos/[...slug]/page.tsx`) y usa marcas conocidas, compatibilidad de categorias, descriptores, tamanos, variantes e identificadores. Actualiza esas constantes al agregar marcas o categorias nuevas.
 - `Otros parafernalia` puede matchear categorias concretas solo con senales fuertes de score; esto compensa clasificaciones scrapeadas imperfectas.
 
 ## URLs Y Slugs

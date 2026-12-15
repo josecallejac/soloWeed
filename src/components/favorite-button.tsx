@@ -44,8 +44,8 @@ export function FavoriteButton({ item, compact = false }: FavoriteButtonProps) {
         aria-label={saved ? `Quitar ${item.title} de Mi lista` : `Guardar ${item.title} en Mi lista`}
         aria-pressed={saved}
         className={compact
-          ? "inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white/80 px-3 py-2 text-xs font-black uppercase tracking-wider text-slate-700 transition hover:border-accent hover:text-slate-950 dark:border-white/15 dark:bg-white/5 dark:text-white/75 dark:hover:text-accent-text"
-          : "absolute right-4 top-4 z-20 inline-flex size-10 items-center justify-center rounded-xl border border-slate-200 bg-white/90 text-slate-600 shadow-sm backdrop-blur transition hover:-translate-y-0.5 hover:border-accent hover:text-slate-950 dark:border-white/15 dark:bg-[#070709]/85 dark:text-white/65 dark:hover:text-accent-text"}
+          ? `inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${saved ? "border-accent bg-accent text-accent-foreground" : "border-black/12 bg-white text-zinc-800 hover:border-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent"}`
+          : `absolute right-3 top-3 z-20 inline-flex size-10 items-center justify-center rounded-xl border transition-colors ${saved ? "border-accent bg-accent text-accent-foreground" : "border-black/10 bg-white/95 text-zinc-700 backdrop-blur-sm hover:border-accent hover:bg-accent hover:text-accent-foreground dark:border-white/15 dark:bg-[#0c0c10]/90 dark:text-white/80 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"}`}
         onClick={toggleFavorite}
         title={feedback || undefined}
         type="button"

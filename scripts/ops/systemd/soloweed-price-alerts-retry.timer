@@ -1,0 +1,11 @@
+[Unit]
+Description=Despacho y reintentos de alertas de precio SoloWeed (cada 5 minutos)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=15s
+Persistent=false
+Unit=soloweed-price-alerts-retry.service
+
+[Install]
+WantedBy=timers.target

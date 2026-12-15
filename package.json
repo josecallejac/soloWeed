@@ -15,6 +15,7 @@
     "scrape": "tsx scripts/scrape.ts",
     "catalog:weekly": "tsx scripts/weekly-catalog.ts",
     "prices:refresh": "tsx scripts/refresh-product-prices.ts",
+    "price-alerts:run": "tsx scripts/run-price-alerts.ts",
     "match:auto": "tsx scripts/auto-match-offers.ts",
     "match:image": "tsx scripts/match-by-image.ts",
     "match:embedding": "tsx scripts/match-by-embedding.ts",
@@ -24,6 +25,7 @@
     "catalog:audit:export": "tsx scripts/export-catalog-audit.ts",
     "ops:reports": "node scripts/ops/check-reports-hygiene.mjs",
     "ops:performance": "node scripts/ops/check-public-performance.mjs",
+    "ops:performance:browser": "tsx scripts/ops/check-browser-performance.mjs",
     "catalog:six-store": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --env-file-if-exists=.env.development.local --import tsx scripts/diagnose-six-store-potential.ts",
     "catalog:short-desc": "tsx scripts/generate-short-descriptions.ts",
     "admin:create": "tsx scripts/create-admin.ts",
@@ -43,36 +45,40 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
-    "cheerio": "^1.0.0",
     "clsx": "^2.1.1",
-    "next": "16.3.2",
+    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "prisma": "^6.19.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.9.0",
-    "sharp": "0.35.3",
-    "tsx": "^4.22.4"
+    "sharp": "0.35.5",
+    "web-push": "^3.6.7"
   },
   "overrides": {
-    "adm-zip": "0.6.0",
+    "adm-zip": "0.6.1",
     "deepmerge-ts": "8.0.2",
-    "js-yaml": "4.3.1",
+    "js-yaml": "4.3.2",
     "nanoid": "3.3.18",
-    "undici": "6.28.0",
+    "undici": "6.29.1",
     "onnxruntime-node": "1.29.0",
     "postcss": "8.5.26",
-    "protobufjs": "7.6.5",
-    "sharp": "0.35.3",
+    "protobufjs": "7.6.6",
+    "sharp": "0.35.5",
+    "source-map-js": "1.2.2",
     "minimatch@3.1.5": {
-      "brace-expansion": "1.1.18"
+      "brace-expansion": "1.1.21"
     },
-    "minimatch@10.2.5": {
-      "brace-expansion": "5.0.9"
+    "minimatch@^10": {
+      ".": "11.0.13",
+      "brace-expansion": "5.0.12"
     },
     "next": {
       "postcss": "8.5.26"
-    }
+    },
+    "cross-spawn": "7.1.2",
+    "css-what": "8.1.0",
+    "effect": "3.22.6"
   },
   "devDependencies": {
     "@huggingface/transformers": "^4.2.0",
@@ -81,9 +87,12 @@
     "@types/node": "^22.20.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/web-push": "^3.6.4",
+    "cheerio": "^1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.3.2",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
+    "tsx": "^4.22.4",
     "typescript": "^5"
   }
 }

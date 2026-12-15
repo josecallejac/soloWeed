@@ -1,6 +1,34 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("SoloWeed catalog", () => {
+  test("removes applied filters individually and clears them while preserving ordering", async ({ page }) => {
+    await page.goto("/?category=Papelillos&brand=raw&store=astrogrowshop&sort=price_asc");
+    const selection = page.getByRole("navigation", { name: "Filtros aplicados" });
+    await expect(selection).toBeVisible();
+    await selection.getByRole("link", { name: "Quitar Marca: RAW", exact: true }).click();
+    await expect(page).not.toHaveURL(/[?&]brand=/);
+    let params = new URL(page.url()).searchParams;
+    expect(params.get("category")).toBe("Papelillos");
+    expect(params.getAll("store")).toEqual(["astrogrowshop"]);
+    expect(params.get("sort")).toBe("price_asc");
+
+    await selection.getByRole("link", { name: "Limpiar filtros", exact: true }).click();
+    await expect(selection).toHaveCount(0);
+    params = new URL(page.url()).searchParams;
+    expect([...params.entries()]).toEqual([["sort", "price_asc"]]);
+  });
+
+  test("keeps the selected brand when changing ordering", async ({ page }) => {
+    await page.goto("/?category=Papelillos&brand=raw");
+    const sort = page.getByRole("combobox", { name: "Ordenar por", exact: true }).and(page.locator("select:visible"));
+    await expect(sort).toBeVisible();
+    await sort.selectOption("price_desc");
+    await expect(page).toHaveURL(/[?&]sort=price_desc/);
+    const params = new URL(page.url()).searchParams;
+    expect(params.get("brand")).toBe("raw");
+    expect(params.get("category")).toBe("Papelillos");
+  });
+
   test("keeps the catalog inside the viewport on mobile", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Comparaciones encontradas" })).toBeVisible();
@@ -57,7 +85,7 @@ test.describe("SoloWeed catalog", () => {
     await searchInput.fill("nonexistentproductxyz123");
     await page.getByRole("button", { name: "Buscar ofertas" }).click();
     await expect(page).toHaveURL(/q=nonexistentproductxyz123/, { timeout: 30000 });
-    await expect(page.getByRole("heading", { name: /Aun no hay ofertas para mostrar/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /A[uú]n no hay ofertas para mostrar/i })).toBeVisible();
 
     // Replace the controlled value as a user would. WebKit can interleave the
     // synthetic clear+insert performed by `fill` with the pending Next.js
@@ -112,7 +140,12 @@ test.describe("SoloWeed catalog", () => {
 
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Cobertura por growshop" })).toBeVisible();
-    await expect(page.getByText("Con precio", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Visual de precios por tienda" })).toBeVisible();
+
+    const priceCard = page.locator("article").filter({ hasText: "Precio detectado" }).first();
+    await expect(priceCard).toBeVisible();
+    await expect(priceCard.getByText("Precio detectado")).toBeVisible();
+    await expect(priceCard.getByText(/\$\s*[\d.]+/).first()).toBeVisible();
 
     const shopLink = page.getByRole("link", { name: /IR A TIENDA/ }).first();
     await expect(shopLink).toBeVisible();
@@ -126,21 +159,61 @@ test.describe("SoloWeed catalog", () => {
     await expect(page.getByRole("heading", { name: /Otras comparaciones en Papelillos/ })).toBeVisible();
   });
 
-  test("switches product variants when the selector is available", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("link", { name: /^Comparar en \d+ tiendas/ }).first().click();
-    await expect(page.locator("h1")).toBeVisible();
+  test("switches seeded variants and preserves their prices across reloads", async ({ page }) => {
+    await page.goto("/productos/raw/classic-king-size-slim");
+    await expect(page.getByRole("heading", { name: "RAW Classic King Size Slim", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Purple", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]v=Purple/);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "RAW Classic King Size Slim", exact: true })).toBeVisible();
 
-    const selector = page.locator("#variant-selector");
-    if (await selector.count() === 0) {
-      test.info().annotations.push({ type: "note", description: "Producto sin selector de variantes." });
-      return;
-    }
+    const getProductEntityOffers = async () => {
+      return page.locator('script[type="application/ld+json"]').evaluateAll((elements) => {
+        const products: Array<Record<string, unknown>> = [];
+        for (const el of elements) {
+          const content = el.textContent;
+          if (!content) continue;
+          try {
+            const parsed = JSON.parse(content) as unknown;
+            if (parsed && typeof parsed === "object" && (parsed as Record<string, unknown>)["@type"] === "Product") {
+              products.push(parsed as Record<string, unknown>);
+            }
+          } catch {
+            // ignore malformed JSON-LD scripts
+          }
+        }
+        if (products.length !== 1) return null;
+        return (products[0].offers as Record<string, unknown>) ?? null;
+      });
+    };
 
-    const secondValue = await selector.locator("option").nth(1).getAttribute("value");
-    expect(secondValue).not.toBeNull();
-    await selector.selectOption(secondValue!);
-    await expect(page).toHaveURL(new RegExp(`[?&]v=${secondValue}`));
-    await expect(selector).toHaveValue(secondValue!);
+    const getProductEntityCount = async () => {
+      return page.locator('script[type="application/ld+json"]').evaluateAll((elements) => {
+        let count = 0;
+        for (const el of elements) {
+          const content = el.textContent;
+          if (!content) continue;
+          try {
+            const parsed = JSON.parse(content) as unknown;
+            if (parsed && typeof parsed === "object" && (parsed as Record<string, unknown>)["@type"] === "Product") {
+              count++;
+            }
+          } catch {
+            // ignore malformed JSON-LD scripts
+          }
+        }
+        return count;
+      });
+    };
+
+    await expect.poll(getProductEntityCount).toBe(1);
+    await expect.poll(getProductEntityOffers).toMatchObject({ lowPrice: 1100, highPrice: 1100, offerCount: 1 });
+    await expect.poll(getProductEntityCount).toBe(1);
+
+    await page.getByRole("button", { name: "Todas", exact: true }).click();
+    await expect(page).not.toHaveURL(/[?&]v=/);
+    await expect.poll(getProductEntityCount).toBe(1);
+    await expect.poll(getProductEntityOffers).toMatchObject({ lowPrice: 1000, highPrice: 1100, offerCount: 2 });
+    await expect.poll(getProductEntityCount).toBe(1);
   });
 });

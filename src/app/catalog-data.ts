@@ -11,6 +11,8 @@ import type { Store } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { PRODUCT_ALIASES, productSlugKey } from "@/lib/product-aliases";
 import { isPublicCatalogCategory } from "@/lib/catalog-landing";
+import { calculatePriceLastSeenAt } from "@/lib/catalog-price-observation";
+import { buildCatalogOffersQuery } from "@/lib/catalog-query";
 
 // Solo las columnas que el catálogo realmente consume: mantener este tipo
 // angosto es lo que permite excluir columnas pesadas (description) de las
@@ -43,6 +45,7 @@ export type CatalogItem = {
   imageUrl: string | null;
   inStock: boolean;
   lastSeenAt: Date;
+  priceLastSeenAt: Date | null;
   maxPrice: number;
   minPrice: number;
   offerCount: number;
@@ -80,6 +83,10 @@ interface PageCacheEntry {
 }
 const PAGE_CACHE = new Map<string, PageCacheEntry>();
 const PAGE_CACHE_TTL_MS = 60 * 1000 * 5; // 5 mins
+
+export function clearCatalogPageCache() {
+  PAGE_CACHE.clear();
+}
 
 export async function getCatalogData(
   query: string,
@@ -130,24 +137,20 @@ export async function getCatalogData(
       };
     }
 
-    const categoryFilterSql = selectedCategory ? Prisma.sql`AND "Offer"."category" = ${selectedCategory}` : Prisma.empty;
+    const catalogOffersQuery = buildCatalogOffersQuery({
+      normalizedQuery,
+      selectedCategory,
+      brandFilter: options?.brandFilter,
+      aliasLinks: productAliasLinks,
+      curatedOnly: true,
+    });
 
     const [stores, offersRaw, { categories, brands: brandsGlobal, brandsByCategory }] = await Promise.all([
       prisma.store.findMany({ where: { enabled: true }, orderBy: { name: "asc" } }),
-      prisma.$queryRaw(Prisma.sql`
-         -- Solo las columnas que consume el catálogo: excluir description (texto
-         -- largo) reduce el I/O de cada render.
-        SELECT "Offer"."id", "Offer"."storeId", "Offer"."productId", "Offer"."url",
-               "Offer"."title", "Offer"."normalizedTitle", "Offer"."brand",
-               "Offer"."brandKey", "Offer"."category", "Offer"."imageUrl",
-               "Offer"."price", "Offer"."originalPrice", "Offer"."inStock",
-               "Offer"."lastSeenAt"
-        FROM "Offer"
-        LEFT JOIN "Store" ON "Offer"."storeId" = "Store"."id"
-         WHERE "Store"."enabled" = true ${categoryFilterSql}
-         ORDER BY "Offer"."inStock" DESC, "Offer"."price" ASC, "Offer"."updatedAt" DESC
-       `),
-      getComparableFiltersCounts(normalizedQuery, queryWhere),
+      prisma.$queryRaw(catalogOffersQuery),
+      normalizedQuery
+        ? computeComparableFiltersCounts(queryWhere)
+        : getComparableFiltersCountsCached(),
     ]);
     // El número de tiendas activas es la fuente de verdad del render. La
     // cobertura de productos permanece cacheada, pero recibe este valor para
@@ -351,7 +354,7 @@ const getCatalogProductAliasLinks = safeCache(
     });
   },
   ["catalog-product-alias-links"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["catalog"] },
 );
 
 function remapCatalogOfferProductIds(offers: CatalogOffer[], links: CatalogProductAliasLink[]) {
@@ -389,7 +392,7 @@ const getProductCoverage = safeCache(
     return buildCatalogCoverage([...storesByProduct.values()].map((stores) => stores.size), totalStores);
   },
   ["home-product-coverage"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["catalog"] },
 );
 
 function selectCatalogPageItems(items: CatalogItem[], selectedCategory: string, sort?: string, page = 1) {
@@ -463,18 +466,16 @@ function buildSearchWhere(normalizedQuery: string): Prisma.OfferWhereInput {
   };
 }
 
-// Los counts solo dependen de la búsqueda (no de categoría/tienda/orden), y los
-// datos cambian con scrapes/curación: cache compartido de Next (la key incluye
-// los argumentos) en vez de Maps en memoria por instancia.
-const getComparableFiltersCounts = safeCache(
-  async (normalizedQuery: string, where: Prisma.OfferWhereInput) => {
-  void normalizedQuery;
+// Solo el baseline sin búsqueda se persiste en Next data cache (evita inflar
+// `.next/cache/fetch-cache` con queries arbitrarias `?q=...`). Las búsquedas
+// activas quedan acotadas por `PAGE_CACHE` (máx. 50 entradas en memoria).
+async function computeComparableFiltersCounts(where: Prisma.OfferWhereInput) {
   const aliasLinks = await getCatalogProductAliasLinks();
   const canonicalByAliasId = new Map(aliasLinks.map((link) => [link.aliasId, link.canonicalId]));
   const canonicalProductId = (productId: number | null) =>
     productId ? canonicalByAliasId.get(productId) ?? productId : null;
   const baseOffers = await prisma.offer.findMany({
-    where: { AND: [where, { store: { enabled: true } }] },
+    where: { AND: [where, { productId: { not: null }, store: { enabled: true } }] },
     select: {
       id: true,
       storeId: true,
@@ -565,9 +566,12 @@ const getComparableFiltersCounts = safeCache(
   }
 
   return { categories: categoryCounts, brands: brandCounts, brandsByCategory };
-  },
+}
+
+const getComparableFiltersCountsCached = safeCache(
+  () => computeComparableFiltersCounts({}),
   ["home-filter-counts"],
-  { revalidate: 300 },
+  { revalidate: 300, tags: ["catalog"] },
 );
 
 
@@ -657,7 +661,9 @@ function buildCatalogItem(offers: CatalogOffer[]): CatalogItem {
     first.name.localeCompare(second.name),
   );
   const prices = offers.filter((offer) => offer.inStock && offer.price > 0).map((offer) => offer.price);
+  const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const lastSeenAt = new Date(Math.max(...offers.map((offer) => offer.lastSeenAt.getTime())));
+  const priceLastSeenAt = calculatePriceLastSeenAt(offers, minPrice);
   // Prefer real product store count over fuzzy grouping
   const productOffers = productOffer.productId
     ? offers.filter((offer) => offer.productId === productOffer.productId)
@@ -667,13 +673,14 @@ function buildCatalogItem(offers: CatalogOffer[]): CatalogItem {
   return {
     brand: getCatalogBrand(offers),
     brandKey: getCatalogBrandKey(offers),
-    category: representative.category,
+    category: canonicalProduct?.category ?? representative.category,
     id: representative.id,
     imageUrl: representative.imageUrl ?? productOffer.product?.imageUrl ?? offers.find((offer) => offer.imageUrl)?.imageUrl ?? null,
     inStock: offers.some((offer) => offer.inStock),
     lastSeenAt,
+    priceLastSeenAt,
     maxPrice: prices.length > 0 ? Math.max(...prices) : 0,
-    minPrice: prices.length > 0 ? Math.min(...prices) : 0,
+    minPrice,
     offerCount: offers.length,
     originalPrice: representative.originalPrice,
     product: canonicalProduct,

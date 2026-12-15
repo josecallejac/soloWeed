@@ -1,16 +1,24 @@
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { getCatalogFreshnessHours } from "@/lib/health";
 import { prisma } from "@/lib/prisma";
+import { getWebPushConfig, isPushEncryptionConfigured } from "@/lib/web-push";
 import { CATALOG_AUDIT_DIR, CATALOG_AUDIT_RUNS_DIR } from "@/lib/catalog-audit-paths";
+import { ConfirmActionButton } from "../confirm-action-button";
 import { LogoutButton } from "../logout-button";
-import { exportCatalogAudit } from "../../../../scripts/export-catalog-audit";
+import { exportCatalogAudit } from "@/lib/export-catalog-audit";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Reportes de catálogo",
+  robots: { index: false, follow: false },
+};
 
 type ReportsPageProps = {
   searchParams?: Promise<{
@@ -31,7 +39,7 @@ const REPORT_FILES = [
   { file: "00-summary.csv", label: "Resumen" },
   { file: "01-home-visible.csv", label: "Home visible" },
   { file: "02-visible-products.csv", label: "Productos visibles" },
-  { file: "03-categories.csv", label: "Categorias" },
+  { file: "03-categories.csv", label: "Categorías" },
   { file: "04-risks.csv", label: "Riesgos" },
   { file: "05-opportunities.csv", label: "Oportunidades" },
   { file: "06-single-store-curated.csv", label: "Curados 1 tienda" },
@@ -55,34 +63,38 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
   const query = typeof params.q === "string" ? params.q.trim() : "";
   const table = filterTable(await readReport(selectedReport.file, selectedRun), query);
   const comparison = compareRun ? compareTables(await readReport(selectedReport.file, selectedRun), await readReport(selectedReport.file, compareRun)) : null;
-  const [clicks, operations] = await Promise.all([getOutboundClickStats(), getOperationsStats()]);
+  const [clicks, operations, push] = await Promise.all([getOutboundClickStats(), getOperationsStats(), getPushOperationsStats()]);
 
   return (
-    <main className="min-h-screen bg-[#f4f1e8] px-5 py-6 text-[#17150f] sm:px-8 lg:px-10">
-      <section className="mx-auto w-full max-w-7xl">
-        <header className="rounded-[2rem] bg-[#17150f] p-6 text-[#f8f4df] shadow-[10px_10px_0_#bddf57]">
+    <div className="min-h-screen overflow-x-clip bg-[#f6f6f3] text-[#09090b] dark:bg-[#050507] dark:text-[#fafafa]">
+      <header className="border-b border-black/10 bg-[#09090d] text-white dark:border-white/10">
+        <div className="mx-auto w-full max-w-7xl px-5 py-6 sm:px-8 lg:px-10">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <Link className="text-sm font-black uppercase tracking-[0.2em] text-[#bddf57]" href="/">
-              SoloWeed
+            <Link className="inline-flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-[0.2em] text-[#86B874]" href="/">
+              <span aria-hidden="true" className="size-2 rounded-full bg-[#74A662]" />
+              SoloWeed · Panel interno
             </Link>
-            <div className="flex items-center gap-3">
-              <Link className="text-xs font-black uppercase tracking-[0.14em] text-[#f8f4df]/70 hover:text-[#bddf57]" href="/interno/inteligencia-precios">
+            <div className="flex flex-wrap items-center gap-3">
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/matches">
+                Revisión de matches
+              </Link>
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/inteligencia-precios">
                 Inteligencia de precios
               </Link>
               <LogoutButton />
             </div>
           </div>
-          <h1 className="mt-3 text-4xl font-black tracking-[-0.05em] sm:text-6xl">Reportes de catalogo</h1>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-[#f8f4df]/70">
-            Vista interna de los CSV generados en <code>reports/catalog-audit/runs</code>. Puedes regenerar reportes, filtrar tablas, comparar
-            ejecuciones historicas y limpiar el historial cuando quieras. Al regenerar una vista, se recalcula solo el CSV activo y se conservan las
-            demas vistas desde el ultimo run.
+          <h1 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.035em] text-white sm:text-5xl">Reportes de catálogo</h1>
+          <p className="mt-2.5 max-w-3xl text-sm leading-6 text-white/65">
+            Vista interna de los CSV generados en <code className="font-mono text-xs text-white/85">reports/catalog-audit/runs</code>. Puedes regenerar reportes, filtrar tablas, comparar
+            ejecuciones históricas y limpiar el historial cuando quieras. Al regenerar una vista, se recalcula solo el CSV activo y se conservan las
+            demás vistas desde el último run.
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
             <form action={regenerateReport}>
               <input name="file" type="hidden" value={selectedFile} />
               <input name="q" type="hidden" value={query} />
-              <button className="rounded-full bg-[#bddf57] px-5 py-3 text-xs font-black uppercase tracking-[0.18em] text-[#17150f] shadow-[5px_5px_0_#000] transition hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-[3px_3px_0_#000]">
+              <button className="rounded-xl bg-[#74A662] px-5 py-2.5 text-xs font-bold text-[#050507] transition-colors hover:bg-[#86B874]" type="submit">
                 Regenerar esta vista
               </button>
             </form>
@@ -90,87 +102,92 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
               <input name="file" type="hidden" value={selectedFile} />
               <input name="q" type="hidden" value={query} />
               <input name="run" type="hidden" value={selectedRun} />
-              <button className="rounded-full border border-[#f8f4df]/25 px-5 py-3 text-xs font-black uppercase tracking-[0.18em] text-[#f8f4df] transition hover:border-[#bddf57] hover:text-[#bddf57]">
-                Limpiar historico
-              </button>
+              <ConfirmActionButton
+                className="rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-semibold text-white/85 transition-colors hover:border-[#74A662] hover:text-[#86B874]"
+                confirmMessage="¿Seguro que quieres eliminar todas las carpetas históricas de reportes excepto la seleccionada?"
+              >
+                Limpiar histórico
+              </ConfirmActionButton>
             </form>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[6px_6px_0_#17150f]">
+      <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 lg:px-10" id="main-content">
+        <section className="rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">Salud del catálogo</p>
-              <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">Cobertura y frescura operativa</h2>
+              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">Salud del catálogo</p>
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Cobertura y frescura operativa</h2>
             </div>
-            <p className="max-w-md text-sm leading-5 text-black/55">
+            <p className="max-w-md text-sm leading-5 text-zinc-600 dark:text-white/55">
               Datos en vivo, solo lectura. Una oferta se considera pendiente de refresco si no se ve hace más de {freshnessHours} horas.
             </p>
           </div>
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Tiendas activas" value={operations.enabledStores} />
+            <Stat label="Tiendas activas" value={operations.enabledStores} highlight />
             <Stat label="Ofertas" value={operations.offers} />
             <Stat label="Productos curados" value={operations.products} />
             <Stat label="Ofertas huérfanas" value={operations.orphanOffers} />
           </div>
-          <div className="mt-5 grid gap-3 lg:grid-cols-[1.4fr_1fr]">
-            <div className="rounded-2xl border border-black/10 bg-[#f4f1e8] p-4">
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Frescura por tienda</p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-5 grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+            <div className="rounded-xl border border-black/10 bg-[#f6f6f3] p-4 dark:border-white/10 dark:bg-[#14141a]">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-white/50">Frescura por tienda</p>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
                 {operations.stores.map((store) => (
-                  <div className="rounded-xl bg-white px-3 py-2" key={store.id}>
+                  <div className="rounded-xl border border-black/8 bg-white px-3.5 py-2.5 dark:border-white/8 dark:bg-[#0c0c10]" key={store.id}>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-black">{store.name}</span>
-                      <span className={store.staleOffers > 0 ? "text-xs font-black text-amber-700" : "text-xs font-black text-emerald-700"}>
+                      <span className="truncate text-sm font-bold">{store.name}</span>
+                      <span className={store.staleOffers > 0 ? "font-mono text-xs font-bold text-amber-700 dark:text-amber-300" : "font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300"}>
                         {store.staleOffers > 0 ? `${store.staleOffers} vencidas` : "al día"}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-black/50">{store.offers} ofertas · última: {store.lastSeenAt ? formatOperationalDate(store.lastSeenAt) : "sin datos"}</p>
+                    <p className="mt-1 text-xs text-zinc-500 dark:text-white/50">{store.offers} ofertas · última: {store.lastSeenAt ? formatOperationalDate(store.lastSeenAt) : "sin datos"}</p>
                   </div>
                 ))}
               </div>
             </div>
-            <div className="rounded-2xl border border-black/10 bg-[#f4f1e8] p-4">
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Cobertura por producto</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-black/10 bg-[#f6f6f3] p-4 dark:border-white/10 dark:bg-[#14141a]">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-white/50">Cobertura por producto</p>
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
                 {operations.coverage.map((tier) => <Stat key={tier.stores} label={`${tier.stores} tienda${tier.stores === 1 ? "" : "s"}`} value={tier.products} />)}
               </div>
             </div>
           </div>
         </section>
 
-        <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[6px_6px_0_#17150f]">
+        <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">Clics salientes (via /ir)</p>
-              <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">Trafico referido a tiendas</h2>
+              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">Clics salientes (vía /ir)</p>
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Tráfico referido a tiendas</h2>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-center text-sm sm:min-w-60">
-              <Stat label="Ultimos 30 dias" value={clicks.last30Days} />
-              <Stat label="Total historico" value={clicks.total} />
+            <div className="grid grid-cols-2 gap-2.5 text-sm sm:min-w-60">
+              <Stat label="Últimos 30 días" value={clicks.last30Days} highlight />
+              <Stat label="Total histórico" value={clicks.total} />
             </div>
           </div>
           {clicks.byStore.length > 0 ? (
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {clicks.byStore.map((store) => (
-                <div className="rounded-2xl border border-black/10 bg-[#f4f1e8] px-4 py-3" key={store.name}>
-                  <span className="block text-2xl font-black">{store.count}</span>
-                  <span className="text-[10px] font-black uppercase tracking-[0.16em] text-black/50">{store.name}</span>
+                <div className="rounded-xl border border-black/10 bg-[#f6f6f3] px-4 py-3 dark:border-white/10 dark:bg-[#14141a]" key={store.name}>
+                  <span className="block font-mono text-2xl font-extrabold tabular-nums">{store.count}</span>
+                  <span className="text-xs font-semibold text-zinc-500 dark:text-white/55">{store.name}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="mt-4 text-sm text-black/55">
-              Aun no hay clics registrados. Cada clic en &quot;Ir a tienda&quot; desde el catalogo o el detalle de producto queda registrado aqui.
+            <p className="mt-4 text-sm text-zinc-500 dark:text-white/55">
+              Aún no hay clics registrados. Cada clic en &quot;Ir a tienda&quot; desde el catálogo o el detalle de producto queda registrado aquí.
             </p>
           )}
           {clicks.topProducts.length > 0 ? (
             <div className="mt-5">
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Top productos por clics (30 dias)</p>
-              <div className="mt-2 flex flex-wrap gap-2">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-white/50">Top productos por clics (30 días)</p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
                 {clicks.topProducts.map((product) => (
-                  <span className="rounded-full border border-black/10 bg-[#f4f1e8] px-4 py-2 text-xs font-bold" key={product.id}>
-                    {product.name} · {product.count}
+                  <span className="rounded-xl border border-black/10 bg-[#f6f6f3] px-3.5 py-2 text-xs font-semibold dark:border-white/10 dark:bg-[#14141a]" key={product.id}>
+                    {product.name} · <span className="font-mono font-bold">{product.count}</span>
                   </span>
                 ))}
               </div>
@@ -178,38 +195,62 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           ) : null}
         </section>
 
-        <form className="mt-6 grid gap-3 rounded-[2rem] border border-black/10 bg-white p-4 shadow-[6px_6px_0_#17150f] lg:grid-cols-[1fr_1fr_1.2fr_auto]" method="get">
+        <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">Notificaciones push</p>
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">Estado de alertas por dispositivo</h2>
+            </div>
+            <p className={`rounded-lg border px-3 py-1 font-mono text-xs font-bold ${push.configured && push.migrationReady ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"}`}>
+              {push.configured && push.migrationReady ? "Listo" : push.configured ? "Migración pendiente" : "Sin VAPID"}
+            </p>
+          </div>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Dispositivos activos" value={push.subscriptions} highlight />
+            <Stat label="Alertas activas" value={push.alerts} />
+            <Stat label="Entregas pendientes" value={push.pendingDeliveries} />
+            <Stat label="Errores última corrida" value={push.lastRunErrors} />
+          </div>
+          <p className="mt-4 text-sm text-zinc-600 dark:text-white/55">
+            Última corrida: <strong className="text-[#09090b] dark:text-white">{push.lastRunStatus ?? "sin ejecuciones"}</strong>{push.lastRunAt ? ` (${formatOperationalDate(push.lastRunAt)})` : ""}. Este bloque no expone endpoints ni claves.
+          </p>
+        </section>
+
+        <form className="mt-6 grid gap-3 rounded-2xl border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-[#0c0c10] lg:grid-cols-[1fr_1fr_1.2fr_auto]" method="get">
           <input name="file" type="hidden" value={selectedFile} />
           <label className="block">
-            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Reporte</span>
-            <select className="mt-1 w-full rounded-2xl border border-black/10 bg-[#f4f1e8] px-4 py-3 text-sm font-bold" name="run" defaultValue={selectedRun}>
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 dark:text-white/50">Reporte</span>
+            <select className="mt-1 w-full rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 py-2.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="run" defaultValue={selectedRun}>
               {runs.length > 0 ? runs.map((run) => <option key={run} value={run}>{formatRunLabel(run)}</option>) : <option value="legacy">Legacy</option>}
             </select>
           </label>
           <label className="block">
-            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Comparar con</span>
-            <select className="mt-1 w-full rounded-2xl border border-black/10 bg-[#f4f1e8] px-4 py-3 text-sm font-bold" name="compareRun" defaultValue={compareRun}>
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 dark:text-white/50">Comparar con</span>
+            <select className="mt-1 w-full rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 py-2.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="compareRun" defaultValue={compareRun}>
               <option value="">Sin comparar</option>
               {runs.filter((run) => run !== selectedRun).map((run) => <option key={run} value={run}>{formatRunLabel(run)}</option>)}
             </select>
           </label>
           <label className="block">
-            <span className="text-[10px] font-black uppercase tracking-[0.18em] text-black/45">Filtro texto</span>
-            <input className="mt-1 w-full rounded-2xl border border-black/10 bg-[#f4f1e8] px-4 py-3 text-sm font-bold" name="q" placeholder="Buscar en todas las columnas" defaultValue={query} />
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 dark:text-white/50">Filtro texto</span>
+            <input className="mt-1 w-full rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 py-2.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="q" placeholder="Buscar en todas las columnas" defaultValue={query} />
           </label>
-          <button className="self-end rounded-2xl bg-[#17150f] px-5 py-3 text-xs font-black uppercase tracking-[0.16em] text-[#bddf57]">
+          <button className="self-end rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" type="submit">
             Aplicar
           </button>
         </form>
 
-        <nav className="mt-6 flex flex-wrap gap-2">
+        <nav aria-label="Vistas del reporte" className="mt-6 flex flex-wrap gap-2">
           {REPORT_FILES.map((report) => {
             const active = report.file === table.file;
 
             return (
               <Link
-                className={`rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.14em] transition ${
-                  active ? "bg-[#17150f] text-[#bddf57]" : "border border-black/10 bg-white text-black/60 hover:border-black/30 hover:text-black"
+                aria-current={active ? "page" : undefined}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "border border-black/10 bg-white text-zinc-700 hover:border-accent dark:border-white/10 dark:bg-[#0c0c10] dark:text-white/75 dark:hover:border-accent"
                 }`}
                 href={`/interno/reportes?file=${encodeURIComponent(report.file)}&run=${encodeURIComponent(selectedRun)}${compareRun ? `&compareRun=${encodeURIComponent(compareRun)}` : ""}${query ? `&q=${encodeURIComponent(query)}` : ""}`}
                 key={report.file}
@@ -220,22 +261,22 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           })}
         </nav>
 
-        <section className="mt-6 rounded-[2rem] border border-black/10 bg-white p-5 shadow-[8px_8px_0_#17150f]">
+        <section className="mt-6 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] sm:p-6">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
-              <p className="text-xs font-black uppercase tracking-[0.2em] text-black/40">{table.file} · {formatRunLabel(selectedRun)}</p>
-              <h2 className="mt-1 text-3xl font-black tracking-[-0.04em]">{selectedReport.label}</h2>
-              {query ? <p className="mt-2 text-sm font-bold text-black/50">Filtro activo: {query}</p> : null}
+              <p className="font-mono text-xs font-semibold text-accent-text">{table.file} · {formatRunLabel(selectedRun)}</p>
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">{selectedReport.label}</h2>
+              {query ? <p className="mt-2 text-sm font-semibold text-zinc-500 dark:text-white/55">Filtro activo: {query}</p> : null}
             </div>
-            <div className="grid grid-cols-2 gap-2 text-center text-sm sm:min-w-60">
-              <Stat label="Filas" value={table.rows.length} />
+            <div className="grid grid-cols-2 gap-2.5 text-sm sm:min-w-60">
+              <Stat label="Filas" value={table.rows.length} highlight />
               <Stat label="Columnas" value={table.columns.length} />
             </div>
           </div>
 
           {comparison ? (
             <div className="mt-5 grid gap-3 sm:grid-cols-4">
-              <Stat label="Agregadas" value={comparison.added} />
+              <Stat label="Agregadas" value={comparison.added} highlight />
               <Stat label="Eliminadas" value={comparison.removed} />
               <Stat label="Cambiadas" value={comparison.changed} />
               <Stat label="Iguales" value={comparison.same} />
@@ -243,12 +284,12 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
           ) : null}
 
           {table.rows.length > 0 ? (
-            <div className="mt-5 max-h-[70vh] overflow-auto rounded-2xl border border-black/10">
+            <div className="mt-5 max-h-[70vh] overflow-auto rounded-xl border border-black/10 dark:border-white/10">
               <table className="min-w-full border-collapse text-left text-sm">
-                <thead className="sticky top-0 z-10 bg-[#17150f] text-[#f8f4df]">
+                <thead className="sticky top-0 z-10 bg-[#09090d] text-white">
                   <tr>
                     {table.columns.map((column) => (
-                      <th className="whitespace-nowrap px-3 py-3 text-xs font-black uppercase tracking-[0.12em]" key={column}>
+                      <th className="whitespace-nowrap px-3 py-3 text-xs font-bold uppercase tracking-[0.12em]" key={column} scope="col">
                         {column}
                       </th>
                     ))}
@@ -256,7 +297,7 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
                 </thead>
                 <tbody>
                   {table.rows.map((row, index) => (
-                    <tr className="border-t border-black/10 odd:bg-black/[0.02]" key={index}>
+                    <tr className="border-t border-black/8 odd:bg-black/[0.02] dark:border-white/8 dark:odd:bg-white/[0.02]" key={index}>
                       {table.columns.map((column) => (
                         <td className={getCellClassName(column)} key={column} title={row[column]}>
                           {row[column]}
@@ -268,21 +309,22 @@ export default async function ReportsPage({ searchParams }: ReportsPageProps) {
               </table>
             </div>
           ) : (
-            <div className="mt-5 rounded-2xl border border-dashed border-black/20 p-8 text-center text-sm text-black/55">
-              No hay filas para mostrar. Regenera el reporte con <code>npm run catalog:audit:export</code>.
+            <div className="mt-5 rounded-xl border border-dashed border-black/15 p-8 text-center text-sm text-zinc-500 dark:border-white/15 dark:text-white/55">
+              No hay filas para mostrar. Regenera el reporte con <code className="font-mono text-xs">npm run catalog:audit:export</code>.
             </div>
           )}
         </section>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value, highlight = false }: { label: string; value: number; highlight?: boolean }) {
   return (
-    <div className="rounded-2xl bg-[#bddf57] px-4 py-3 text-[#17150f]">
-      <span className="block text-2xl font-black">{value}</span>
-      <span className="text-[10px] font-black uppercase tracking-[0.16em] text-black/50">{label}</span>
+    <div className="relative overflow-hidden rounded-xl border border-black/10 bg-[#f6f6f3] px-3.5 py-3 pl-4 dark:border-white/10 dark:bg-[#14141a]">
+      {highlight ? <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-accent" /> : null}
+      <span className={`block font-mono text-2xl font-extrabold tabular-nums ${highlight ? "text-[#09090b] dark:text-accent-text" : "text-[#09090b] dark:text-white"}`}>{value}</span>
+      <span className="mt-0.5 block text-[11px] font-semibold text-zinc-500 dark:text-white/55">{label}</span>
     </div>
   );
 }
@@ -385,6 +427,39 @@ async function getOutboundClickStats() {
   }
 }
 
+async function getPushOperationsStats() {
+  const configured = getWebPushConfig().configured && isPushEncryptionConfigured();
+  try {
+    const [subscriptions, alerts, pendingDeliveries, lastRun] = await Promise.all([
+      prisma.webPushSubscription.count({ where: { enabled: true } }),
+      prisma.webPushPriceAlert.count({ where: { enabled: true } }),
+      prisma.webPushDelivery.count({ where: { status: "pending", alert: { enabled: true, subscription: { enabled: true } } } }),
+      prisma.webPushRun.findFirst({ orderBy: { startedAt: "desc" }, select: { startedAt: true, status: true, errors: true } }),
+    ]);
+    return {
+      alerts,
+      configured,
+      lastRunAt: lastRun?.startedAt ?? null,
+      lastRunErrors: lastRun?.errors ?? 0,
+      lastRunStatus: lastRun?.status ?? null,
+      migrationReady: true,
+      pendingDeliveries,
+      subscriptions,
+    };
+  } catch {
+    return {
+      alerts: 0,
+      configured,
+      lastRunAt: null,
+      lastRunErrors: 0,
+      lastRunStatus: null,
+      migrationReady: false,
+      pendingDeliveries: 0,
+      subscriptions: 0,
+    };
+  }
+}
+
 async function readReport(file: string, run: string): Promise<ReportTable> {
   const baseDir = run === "legacy" ? CATALOG_AUDIT_DIR : join(CATALOG_AUDIT_RUNS_DIR, run);
 
@@ -457,7 +532,7 @@ function getCompareKey(row: Record<string, string>, index: number) {
 }
 
 function getCellClassName(column: string) {
-  const base = "px-3 py-2 align-top text-black/70";
+  const base = "px-3 py-2 align-top text-zinc-700 dark:text-white/75";
 
   if (["name", "titles", "stores"].includes(column)) {
     return `${base} min-w-64 max-w-[420px] whitespace-normal break-words leading-5`;

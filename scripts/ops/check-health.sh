@@ -26,9 +26,18 @@ notify_failure() {
   local message="$1"
   printf '%s\n' "$message" >&2
   if [[ -n "$WEBHOOK_URL" ]]; then
+    local payload
+    if command -v node >/dev/null 2>&1; then
+      payload="$(node -e 'process.stdout.write(JSON.stringify({ text: process.argv[1] }))' "$message")"
+    else
+      local escaped="${message//\\/\\\\}"
+      escaped="${escaped//\"/\\\"}"
+      escaped="${escaped//$'\n'/\\n}"
+      payload="{\"text\":\"$escaped\"}"
+    fi
     curl --fail --silent --show-error --max-time 15 \
       -H 'Content-Type: application/json' \
-      --data "{\"text\":\"$message\"}" \
+      --data "$payload" \
       "$WEBHOOK_URL" >/dev/null || true
   fi
   bash "$NOTIFIER" event health failure "$message" || true

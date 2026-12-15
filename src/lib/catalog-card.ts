@@ -16,6 +16,7 @@ export function serializeCatalogCard(item: CatalogCardSource): OfferCardItem {
 
   return {
     ...card,
+    priceLastSeenAt: item.priceLastSeenAt ?? null,
     product: product ? { id: product.id, brandKey: product.brandKey, name: product.name, imageUrl: product.imageUrl, modelSlug: product.modelSlug } : null,
     stores: stores.map((store) => ({ id: store.id, name: store.name, slug: store.slug })),
   };

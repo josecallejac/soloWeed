@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { BRAND_ALIASES, KNOWN_BRAND_PHRASES } from "../src/lib/matching-constants";
 import { prisma } from "../src/lib/prisma";
 
 type OfferRow = {
@@ -76,77 +78,7 @@ const GENERIC_MODEL_STOP_WORDS = new Set([
   "y",
 ]);
 
-const BRAND_PHRASES = [
-  "airis",
-  "american helix",
-  "actitube",
-  "arizer",
-  "blazy susan",
-  "blazer",
-  "bonglab",
-  "bulldog",
-  "cabo",
-  "calvo",
-  "clipper",
-  "dynavap",
-  "elements",
-  "dream high",
-  "eyce",
-  "formula secreta",
-  "futurola",
-  "galaxy",
-  "gizeh",
-  "grav",
-  "g-rollz",
-  "hemper",
-  "hightrip",
-  "ignite",
-  "lion rolling circus",
-  "mj arsenal",
-  "ocb",
-  "ozeta",
-  "pax",
-  "piecemaker",
-  "piece maker",
-  "piece maker gear",
-  "pulsar",
-  "raw",
-  "ronson",
-  "santa cruz shredder",
-  "santa cruz",
-  "slx",
-  "soulblime",
-  "smokers choice",
-  "storz bickel",
-  "strabe glass",
-  "the bulldog",
-  "top smoke",
-  "vibes",
-  "xvape",
-  "zengaz",
-  "zippo",
-  "puffco",
-  "davinci",
-  "da vinci",
-  "marley natural",
-  "focus v",
-  "higher standards",
-  "blunt wrap",
-  "kush hemp",
-  "ryot",
-];
-
-const BRAND_ALIASES = new Map([
-  ["gb the green brand", "gb-the-green-brand"],
-  ["green brand", "gb-the-green-brand"],
-  ["the bulldog amsterdam", "the-bulldog"],
-  ["the bulldog", "the-bulldog"],
-  ["bulldog", "the-bulldog"],
-  ["calvo glass", "calvo"],
-  ["bong lab", "bonglab"],
-  ["piece maker gear", "piecemaker"],
-  ["piece maker", "piecemaker"],
-]);
+const BRAND_PHRASES = KNOWN_BRAND_PHRASES;
 
 const KNOWN_MODEL_PHRASES = [
   "baby cake",
@@ -328,16 +260,45 @@ async function main() {
     LEFT JOIN "Product" p ON p."id" = o."productId"
     ORDER BY o."category", o."brandKey", o."title"
   `;
+  const productStores = new Map<number, Set<number>>();
+  for (const offer of offers) {
+    if (offer.productId === null) continue;
+    const storeSet = productStores.get(offer.productId) ?? new Set<number>();
+    storeSet.add(offer.storeId);
+    productStores.set(offer.productId, storeSet);
+  }
+  const frozenProductIds = new Set(
+    [...productStores.entries()].filter(([, stores]) => stores.size >= 4).map(([productId]) => productId),
+  );
+
   const groups = buildMatchGroups(offers);
   let updatedOffers = 0;
+  let skippedProtected = 0;
 
   console.log(`Auto-match mode: ${APPLY ? "apply" : "dry-run"}`);
   console.log(`High-confidence groups: ${groups.length}`);
 
+  const plannedLinks: Array<{ offerId: number; storeId: number; targetProductId: number }> = [];
+
   for (const group of groups) {
     const targetProductId = pickTargetProductId(group.offers);
+    if (!targetProductId) continue;
+
+    // Regla estricta: jamás tocar productos de >=4 tiendas desde auto-match heurístico.
+    if (frozenProductIds.has(targetProductId)) {
+      skippedProtected += 1;
+      continue;
+    }
+
+    const existingStores = new Set(productStores.get(targetProductId) ?? []);
     const target = group.offers.find((offer) => offer.productId === targetProductId) ?? group.offers[0];
-    const changes = group.offers.filter((offer) => offer.productId !== targetProductId);
+    // Jamás mover una oferta ya vinculada (productId !== null): solo sumar huérfanas de tiendas ausentes.
+    const changes = group.offers.filter((offer) => {
+      if (offer.productId !== null) return false;
+      if (existingStores.has(offer.storeId)) return false;
+      existingStores.add(offer.storeId);
+      return true;
+    });
 
     if (changes.length === 0) {
       continue;
@@ -347,19 +308,39 @@ async function main() {
     console.log(`Target #${targetProductId}: ${target.productName ?? target.title}`);
 
     for (const offer of group.offers) {
-      const marker = offer.productId === targetProductId ? "=" : "→";
+      const marker = offer.productId === targetProductId ? "=" : changes.some((c) => c.id === offer.id) ? "→" : "·";
       console.log(`${marker} offer #${offer.id} product #${offer.productId} | ${offer.storeName} | ${offer.title}`);
     }
 
-    if (APPLY) {
-      for (const offer of changes) {
-        await prisma.offer.update({ where: { id: offer.id }, data: { productId: targetProductId } });
-        updatedOffers += 1;
-      }
+    for (const offer of changes) {
+      plannedLinks.push({ offerId: offer.id, storeId: offer.storeId, targetProductId });
     }
   }
 
-  console.log(`\nUpdated offers: ${updatedOffers}`);
+  if (APPLY && plannedLinks.length > 0) {
+    updatedOffers = await prisma.$transaction(
+      async (tx) => {
+        let count = 0;
+        for (const link of plannedLinks) {
+          const currentLinked = await tx.offer.findMany({
+            where: { productId: link.targetProductId },
+            select: { storeId: true },
+          });
+          const distinctStores = new Set(currentLinked.map((row) => row.storeId));
+          if (distinctStores.size >= 4 || distinctStores.has(link.storeId)) continue;
+          const res = await tx.offer.updateMany({
+            where: { id: link.offerId, productId: null },
+            data: { productId: link.targetProductId },
+          });
+          count += res.count;
+        }
+        return count;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
+    );
+  }
+
+  console.log(`\nUpdated offers: ${updatedOffers} (skipped frozen >=4-store groups: ${skippedProtected})`);
 }
 
 function buildMatchGroups(offers: OfferRow[]) {

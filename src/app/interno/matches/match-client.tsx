@@ -1,6 +1,7 @@
 "use client";
 
 /* eslint-disable @next/next/no-img-element */
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { approveMatch, batchApproveMatches, batchRejectMatches, rejectMatch, resetMatch } from "./actions";
@@ -80,12 +81,12 @@ export function MatchSuggestionsClient({ page, pageSize, selectedStatus, suggest
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm font-bold text-black/45">
+        <p className="font-mono text-xs font-semibold text-zinc-500 dark:text-white/55">
           Página {page} de {totalPages} · {totalCount} sugerencias en total
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-2 rounded-2xl border border-black/10 px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-black/55">
-            <input checked={allCurrentChecked} className="size-4 accent-[#bddf57]" onChange={toggleAllCurrent} type="checkbox" />
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-bold text-zinc-700 dark:border-white/12 dark:bg-[#0c0c10] dark:text-white/75">
+            <input checked={allCurrentChecked} className="size-4 accent-accent" onChange={toggleAllCurrent} type="checkbox" />
             Todas ({suggestions.length})
           </label>
           {checked.size > 0 ? (
@@ -94,13 +95,13 @@ export function MatchSuggestionsClient({ page, pageSize, selectedStatus, suggest
                 <>
                   <form action={batchApproveMatches}>
                     <input name="pairs" type="hidden" value={[...checked].join(",")} />
-                    <button className="rounded-2xl bg-[#bddf57] px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-[#17150f]">
+                    <button className="rounded-xl bg-accent px-4 py-2 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" type="submit">
                       Aprobar {checked.size}
                     </button>
                   </form>
                   <form action={batchRejectMatches}>
                     <input name="pairs" type="hidden" value={[...checked].join(",")} />
-                    <button className="rounded-2xl bg-[#17150f] px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-[#f8f4df]">
+                    <button className="rounded-xl border border-black/15 bg-[#09090d] px-4 py-2 text-xs font-bold text-white transition-colors hover:border-red-500/50 dark:border-white/15 dark:bg-[#14141a]" type="submit">
                       Rechazar {checked.size}
                     </button>
                   </form>
@@ -108,7 +109,7 @@ export function MatchSuggestionsClient({ page, pageSize, selectedStatus, suggest
               ) : (
                 <form action={batchRejectMatches}>
                   <input name="pairs" type="hidden" value={[...checked].join(",")} />
-                  <button className="rounded-2xl bg-[#17150f] px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-[#f8f4df]">
+                  <button className="rounded-xl border border-black/15 bg-[#09090d] px-4 py-2 text-xs font-bold text-white transition-colors hover:border-red-500/50 dark:border-white/15 dark:bg-[#14141a]" type="submit">
                     Rechazar {checked.size}
                   </button>
                 </form>
@@ -119,30 +120,31 @@ export function MatchSuggestionsClient({ page, pageSize, selectedStatus, suggest
       </div>
 
       {suggestions.length > 0 ? (
-        <section className="mt-3 grid gap-4">
+        <section className="mt-4 grid gap-4">
           {suggestions.map((suggestion) => {
             const suggestionKey = key(suggestion);
             const isChecked = checked.has(suggestionKey);
 
             return (
-              <article className="grid gap-4 rounded-[2rem] border border-black/10 bg-white p-5 shadow-sm lg:grid-cols-[auto_1fr_1fr_220px]" key={suggestionKey}>
+              <article className="grid gap-4 rounded-2xl border border-black/10 bg-white p-5 dark:border-white/10 dark:bg-[#0c0c10] lg:grid-cols-[auto_1fr_1fr_220px]" key={suggestionKey}>
                 <div className="flex items-start pt-1">
                   <input
+                    aria-label={`Seleccionar coincidencia entre ${suggestion.seed.title} y ${suggestion.candidate.title}`}
                     checked={isChecked}
-                    className="size-5 accent-[#bddf57]"
+                    className="size-5 accent-accent"
                     onChange={() => toggle(suggestionKey)}
                     type="checkbox"
                   />
                 </div>
                 <OfferBlockClient label="Producto base" offer={suggestion.seed} />
                 <OfferBlockClient label="Candidato" offer={suggestion.candidate} />
-                <div className="flex flex-col justify-between gap-4 rounded-[1.5rem] bg-[#f4f1e8] p-4">
+                <div className="flex flex-col justify-between gap-4 rounded-xl border border-black/8 bg-[#f6f6f3] p-4 dark:border-white/8 dark:bg-[#14141a]">
                   <div>
-                    <p className="text-xs font-black uppercase tracking-[0.18em] text-black/45">Score</p>
-                    <p className="mt-1 text-4xl font-black tracking-[-0.06em]">{Math.round(suggestion.score * 100)}%</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-white/50">Score</p>
+                    <p className="mt-1 font-mono text-3xl font-extrabold tabular-nums">{Math.round(suggestion.score * 100)}%</p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
                       {suggestion.reasons.map((reason) => (
-                        <span className="rounded-full bg-black/5 px-3 py-1 text-xs font-bold text-black/60" key={reason}>
+                        <span className="rounded-md border border-black/10 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 dark:border-white/10 dark:bg-[#0c0c10] dark:text-white/70" key={reason}>
                           {reason}
                         </span>
                       ))}
@@ -162,36 +164,42 @@ export function MatchSuggestionsClient({ page, pageSize, selectedStatus, suggest
           })}
         </section>
       ) : (
-        <div className="mt-8 rounded-[2rem] border border-dashed border-black/20 bg-white p-10 text-center">
-          <h2 className="text-2xl font-black">No hay matches para revisar</h2>
-          <p className="mt-3 text-sm text-black/55">Cambia filtros o vuelve a correr el reporte despues de actualizar datos.</p>
+        <div className="mt-6 rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center dark:border-white/15 dark:bg-[#0c0c10]">
+          <h2 className="font-display text-xl font-bold">No hay matches para revisar</h2>
+          <p className="mt-2 text-sm text-zinc-500 dark:text-white/55">Cambia filtros o vuelve a correr el reporte después de actualizar datos.</p>
         </div>
       )}
 
       {totalPages > 1 ? (
-        <nav className="mt-6 flex flex-wrap items-center justify-center gap-2">
+        <nav aria-label="Paginación de matches" className="mt-6 flex flex-wrap items-center justify-center gap-2">
           {page > 1 ? (
-            <button className="rounded-2xl border border-black/10 px-4 py-2 text-sm font-black" onClick={() => navigate(page - 1)}>
+            <button className="rounded-xl border border-black/12 bg-white px-4 py-2 text-xs font-bold dark:border-white/12 dark:bg-[#0c0c10]" onClick={() => navigate(page - 1)} type="button">
               &larr; Anterior
             </button>
           ) : null}
-          {getPageNumbers(page, totalPages).map((pageNum) =>
+          {getPageNumbers(page, totalPages).map((pageNum, index) =>
             pageNum === "..." ? (
-              <span className="px-2 text-sm text-black/30" key={`ellipsis-${pageNum}`}>
+              <span className="px-2 text-xs text-zinc-400 dark:text-white/35" key={`ellipsis-${index}`}>
                 ...
               </span>
             ) : (
               <button
-                className={`min-w-10 rounded-2xl px-3 py-2 text-sm font-black ${pageNum === page ? "bg-[#bddf57] text-[#17150f]" : "border border-black/10"}`}
+                aria-current={pageNum === page ? "page" : undefined}
+                className={`min-w-9 rounded-xl px-3 py-2 font-mono text-xs font-bold ${
+                  pageNum === page
+                    ? "bg-accent text-accent-foreground"
+                    : "border border-black/12 bg-white text-zinc-700 dark:border-white/12 dark:bg-[#0c0c10] dark:text-white/75"
+                }`}
                 key={pageNum}
                 onClick={() => navigate(pageNum)}
+                type="button"
               >
                 {pageNum}
               </button>
             ),
           )}
           {page < totalPages ? (
-            <button className="rounded-2xl border border-black/10 px-4 py-2 text-sm font-black" onClick={() => navigate(page + 1)}>
+            <button className="rounded-xl border border-black/12 bg-white px-4 py-2 text-xs font-bold dark:border-white/12 dark:bg-[#0c0c10]" onClick={() => navigate(page + 1)} type="button">
               Siguiente &rarr;
             </button>
           ) : null}
@@ -208,23 +216,23 @@ function OfferBlockClient({ label, offer }: { label: string; offer: OfferInfo })
 
   return (
     <div className="grid gap-4 sm:grid-cols-[100px_1fr]">
-      <div className="min-h-28 overflow-hidden rounded-[1.5rem] bg-[#eee6d0]">
+      <div className="min-h-28 overflow-hidden rounded-xl border border-black/8 bg-white">
         {offer.imageUrl ? <img alt={offer.title} className="h-full w-full object-contain p-2" src={offer.imageUrl} /> : null}
       </div>
       <div className="min-w-0">
-        <p className="text-xs font-black uppercase tracking-[0.18em] text-black/40">{label}</p>
-        <h2 className="mt-2 text-lg font-black leading-tight">{offer.title}</h2>
-        <p className="mt-2 text-sm text-black/55">{offer.storeName} · {offer.brand ?? "Sin marca"} · {formatNum(offer.price)}</p>
-        <p className="mt-1 text-xs font-bold text-black/40">brandKey: {offer.brandKey ?? "sin marca detectada"}</p>
-        <p className="mt-2 text-xs text-black/40">Producto #{offer.productId ?? "sin producto"}</p>
+        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500 dark:text-white/45">{label}</p>
+        <h2 className="mt-1.5 font-display text-base font-bold leading-snug">{offer.title}</h2>
+        <p className="mt-1.5 text-sm text-zinc-600 dark:text-white/65">{offer.storeName} · {offer.brand ?? "Sin marca"} · <span className="font-mono font-bold">{formatNum(offer.price)}</span></p>
+        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-white/45">brandKey: {offer.brandKey ?? "sin marca detectada"}</p>
+        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-white/45">Producto #{offer.productId ?? "sin producto"}</p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <a className="inline-flex text-xs font-black uppercase tracking-[0.16em] text-[#7f5af0]" href={offer.url} rel="noreferrer" target="_blank">
+          <a className="inline-flex text-xs font-bold text-accent-text hover:underline underline-offset-4" href={offer.url} rel="noreferrer" target="_blank">
             Ver tienda &rarr;
           </a>
           {productUrl ? (
-            <a className="inline-flex text-xs font-black uppercase tracking-[0.16em] text-[#17150f]" href={productUrl}>
+            <Link className="inline-flex text-xs font-bold text-zinc-700 hover:text-[#09090b] hover:underline underline-offset-4 dark:text-white/75 dark:hover:text-white" href={productUrl}>
               Ver comparador &rarr;
-            </a>
+            </Link>
           ) : null}
         </div>
       </div>
@@ -233,15 +241,19 @@ function OfferBlockClient({ label, offer }: { label: string; offer: OfferInfo })
 }
 
 function SingleActionButton({ action, seedId, candidateId }: { action: string; seedId: number; candidateId: number }) {
-  const label = action === "approve" ? "Aprobar" : action === "reject" ? "Rechazar" : "Deshacer decision";
-  const bg = action === "approve" ? "bg-[#bddf57]" : action === "reject" ? "bg-[#17150f] text-[#f8f4df]" : "bg-[#7f5af0] text-white";
+  const label = action === "approve" ? "Aprobar" : action === "reject" ? "Rechazar" : "Deshacer decisión";
+  const bg = action === "approve"
+    ? "bg-accent text-accent-foreground hover:bg-accent-hover"
+    : action === "reject"
+      ? "border border-black/15 bg-[#09090d] text-white hover:border-red-500/50 dark:border-white/15 dark:bg-[#0c0c10]"
+      : "border border-black/15 bg-white text-zinc-800 hover:border-accent dark:border-white/15 dark:bg-[#0c0c10] dark:text-white/85";
   const serverAction = action === "approve" ? approveMatch : action === "reject" ? rejectMatch : resetMatch;
 
   return (
     <form action={serverAction}>
       <input name="seedOfferId" type="hidden" value={seedId} />
       <input name="candidateOfferId" type="hidden" value={candidateId} />
-      <button className={`w-full rounded-2xl px-4 py-3 text-sm font-black ${bg}`}>{label}</button>
+      <button className={`w-full rounded-xl px-4 py-2.5 text-xs font-bold transition-colors ${bg}`} type="submit">{label}</button>
     </form>
   );
 }

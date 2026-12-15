@@ -3,10 +3,12 @@ import Image from "next/image";
 import { CoverageBadge } from "./coverage-badge";
 import { OutboundLink } from "./outbound-link";
 import { ProductCardActions } from "./product-card-actions";
+import { ParaphernaliaIcon } from "./paraphernalia-icons";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { shouldOptimizeImage } from "@/lib/image";
 import { getCatalogFreshnessHours } from "@/lib/health";
 import { getCatalogFreshnessLabel, getCatalogFreshnessState } from "@/lib/catalog-freshness";
+import { formatCategoryDisplayName } from "@/lib/catalog-landing";
 
 export type OfferCardItem = {
   brand: string | null;
@@ -15,6 +17,7 @@ export type OfferCardItem = {
   imageUrl: string | null;
   inStock: boolean;
   lastSeenAt: Date;
+  priceLastSeenAt?: Date | null;
   maxPrice: number;
   minPrice: number;
   offerCount: number;
@@ -52,153 +55,157 @@ export function OfferCard({ analyticsOrigin = "home", offer, rank }: OfferCardPr
   const productHref = offer.product?.brandKey && offer.product.modelSlug
     ? `/productos/${offer.product.brandKey}/${offer.product.modelSlug}`
     : null;
-  const freshnessState = getCatalogFreshnessState(offer.lastSeenAt, new Date(), getCatalogFreshnessHours());
+  const rawPriceDate = offer.priceLastSeenAt;
+  const priceLastSeenDate = rawPriceDate
+    ? (rawPriceDate instanceof Date ? rawPriceDate : new Date(rawPriceDate))
+    : null;
+  const hasValidPriceDate =
+    priceLastSeenDate !== null &&
+    !Number.isNaN(priceLastSeenDate.getTime()) &&
+    Number.isFinite(priceLastSeenDate.getTime());
+  const freshnessState = hasValidPriceDate
+    ? getCatalogFreshnessState(priceLastSeenDate, new Date(), getCatalogFreshnessHours())
+    : "unknown";
   const freshnessLabel = getCatalogFreshnessLabel(freshnessState);
   const freshnessStyles = freshnessState === "fresh"
-    ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
     : freshnessState === "due"
-      ? "border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-      : "border-slate-300 bg-slate-100 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-white/45";
+      ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+      : "border-black/10 bg-[#f6f6f3] text-zinc-600 dark:border-white/10 dark:bg-white/5 dark:text-white/50";
 
   return (
-    <article className="relative group grid min-w-0 gap-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0d0d12]/90 p-4 sm:p-5 shadow-sm dark:shadow-none transition-all duration-300 ease-out hover:z-10 hover:-translate-y-1.5 hover:border-slate-300 dark:hover:border-accent/40 hover:bg-white dark:hover:bg-[#14141e]/90 dark:hover:shadow-[0_20px_40px_rgba(0,0,0,0.8),0_0_25px_rgba(192,255,0,0.15)] sm:grid-cols-[190px_minmax(0,1fr)]">
-      {/* Visual Image Stage */}
-      <div className="relative min-h-48 overflow-hidden rounded-xl bg-slate-100 dark:bg-white/[0.04] p-2.5 transition-colors duration-300 group-hover:bg-slate-200/60 dark:group-hover:bg-white/[0.08] border border-slate-200/60 dark:border-white/10 flex items-center justify-center">
-        <div className="relative size-full min-h-44 rounded-lg bg-white dark:bg-white/[0.95] overflow-hidden p-2 flex items-center justify-center shadow-inner">
-          {offer.imageUrl ? (
-            <Image
-              alt={offer.title}
-              className="h-full w-full object-contain p-2 transition-transform duration-500 ease-out group-hover:scale-[1.08] mix-blend-multiply"
-              src={offer.imageUrl}
-              fill
-              sizes="(max-width: 639px) 100vw, 190px"
-              unoptimized={!shouldOptimizeImage(offer.imageUrl)}
-            />
-          ) : (
-            <div className="grid h-full place-items-center bg-[radial-gradient(circle,#C0FF00,transparent_70%)] text-4xl font-black text-black opacity-20 transition-opacity duration-300 group-hover:opacity-40 font-mono">
-              SW
-            </div>
-          )}
-        </div>
-        <span className="absolute left-4 top-4 z-10 rounded-md bg-slate-900/90 dark:bg-black/90 px-2.5 py-1 text-[10px] font-black tracking-widest text-white font-mono border border-white/20 backdrop-blur-md shadow-sm">
+    <article className="group relative flex min-w-0 flex-col gap-4 overflow-hidden rounded-2xl border border-black/10 bg-white p-3.5 transition-all duration-500 ease-out hover:-translate-y-0.5 hover:border-accent hover:shadow-[0_30px_60px_-15px_rgba(9,9,11,0.15)] focus-within:border-accent sm:p-4 dark:border-white/10 dark:bg-[#0c0c10] dark:hover:border-accent/75 dark:hover:shadow-[0_30px_60px_-15px_rgba(0,0,0,0.75)]">
+      {/* Clean Studio Product Stage */}
+      <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-black/6 bg-white [&_button]:size-10 [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-accent">
+        {offer.imageUrl ? (
+          <Image
+            alt={offer.title}
+            className="object-contain p-7 transition-transform duration-500 ease-out group-hover:scale-[1.12] sm:p-9"
+            src={offer.imageUrl}
+            fill
+            sizes="(max-width: 639px) 100vw, (max-width: 1279px) 70vw, 440px"
+            unoptimized={!shouldOptimizeImage(offer.imageUrl)}
+          />
+        ) : (
+          <div className="grid h-full place-items-center bg-[#ecece7] text-zinc-400">
+            <ParaphernaliaIcon category={offer.category} className="size-12" />
+          </div>
+        )}
+        <span className="absolute left-3 top-3 rounded-lg border border-black/10 bg-white/95 px-2.5 py-1 font-mono text-[11px] font-bold tabular-nums text-zinc-700 backdrop-blur-sm">
           #{rank}
         </span>
         {offer.product && productHref && offer.product.id !== undefined ? (
-          <>
-            <ProductCardActions
-              item={{
-                id: offer.product.id,
-                title: offer.title,
-                href: productHref,
-                price: offer.minPrice,
-                category: offer.category,
-                brand: offer.brand,
-                storeCount: offer.storeCount,
-                imageUrl: offer.imageUrl ?? offer.product.imageUrl ?? null,
-              }}
-            />
-          </>
+          <ProductCardActions
+            item={{
+              id: offer.product.id,
+              title: offer.title,
+              href: productHref,
+              price: offer.minPrice,
+              category: offer.category,
+              brand: offer.brand,
+              storeCount: offer.storeCount,
+              imageUrl: offer.imageUrl ?? offer.product.imageUrl ?? null,
+            }}
+          />
         ) : null}
       </div>
 
-      <div className="flex min-w-0 flex-col py-1">
-        {/* Category, Brand & Store Coverage */}
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider font-mono text-slate-500 dark:text-white/50">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-900 dark:text-accent-text font-black">{offer.category}</span>
-            {offer.brand && (
-              <>
-                <span className="size-1 rounded-full bg-slate-300 dark:bg-white/20" />
-                <span>{offer.brand}</span>
-              </>
-            )}
-          </div>
-          {offer.product ? (
-            <CoverageBadge storeCount={offer.storeCount} totalStores={offer.totalStores} />
-          ) : null}
+      <div className="flex min-w-0 flex-1 flex-col px-0.5 pb-0.5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-white/55">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+            <ParaphernaliaIcon category={offer.category} className="size-3.5 shrink-0 text-zinc-500 dark:text-white/55" />
+            <span className="min-w-0 break-words">
+              {offer.brand
+                ? `${offer.brand} · ${formatCategoryDisplayName(offer.category)}`
+                : formatCategoryDisplayName(offer.category)}
+            </span>
+          </span>
+          {offer.product ? <CoverageBadge storeCount={offer.storeCount} totalStores={offer.totalStores} /> : null}
         </div>
 
-        {/* Product Title */}
-        <h3 className="mb-3 text-lg font-black leading-snug tracking-tight text-slate-900 dark:text-white transition-colors duration-300 group-hover:text-slate-950 dark:group-hover:text-[#C0FF00] line-clamp-2">
-          {offer.title}
+        <h3 className="mb-2 min-h-[3.25rem] font-display text-lg font-bold leading-snug tracking-tight text-[#09090b] sm:text-xl dark:text-white">
+          {productHref ? (
+            <Link
+              className="line-clamp-2 rounded-sm transition-colors hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              href={productHref}
+            >
+              {offer.title}
+            </Link>
+          ) : (
+            <span className="line-clamp-2">{offer.title}</span>
+          )}
         </h3>
 
-        {/* Mini Store Indicators */}
         {stores.length > 0 ? (
-          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            {stores.map((s) => (
-              <span
-                key={s.slug || s.name}
-                className="rounded-md border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/5 px-2 py-0.5 text-[10px] font-mono font-medium text-slate-700 dark:text-white/60"
-              >
-                {s.name}
-              </span>
-            ))}
-          </div>
+          <p className="mb-4 text-xs leading-5 text-zinc-500 dark:text-white/50">
+            <span className="sr-only">Tiendas: </span>
+            {stores.map((store) => store.name).join(" · ")}
+          </p>
         ) : null}
 
-        {!offer.inStock ? (
-          <div className="mb-3 inline-flex w-fit items-center gap-2 rounded-md border border-orange-500/30 bg-orange-500/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-orange-700 dark:text-[#FF9900] font-mono">
-            <span className="size-1.5 rounded-full bg-orange-500 dark:bg-[#FF9900] animate-pulse" />
-            Sin stock detectado
-          </div>
-        ) : null}
-
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-[10px] font-mono font-bold uppercase tracking-wider">
-          <span className={`rounded-md border px-2 py-1 ${freshnessStyles}`}>{freshnessLabel}</span>
-          <span className="text-slate-400 dark:text-white/35">{formatDateTime(offer.lastSeenAt)}</span>
-        </div>
-
-        {/* Pricing & Savings Callouts */}
-        <div className="mt-auto pt-3 border-t border-slate-200/80 dark:border-white/5 flex flex-col gap-3">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-col min-w-0">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-500 dark:text-white/40 mb-0.5">
+        <div className="mt-auto border-t border-black/8 pt-3.5 dark:border-white/8">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold text-zinc-500 dark:text-white/50">
                 {offer.storeCount > 1 ? "Precio desde" : "Precio"}
-              </span>
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white">
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <span className="font-mono text-2xl font-bold tracking-tight tabular-nums text-[#09090b] sm:text-[1.75rem] dark:text-white">
                   {offer.minPrice > 0 ? formatPrice(offer.minPrice) : "Sin precio"}
                 </span>
-                {offer.maxPrice > offer.minPrice && offer.minPrice > 0 ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-mono font-bold text-slate-600 dark:text-white/50 bg-slate-100 dark:bg-white/5 px-2 py-0.5 rounded-md border border-slate-200/60 dark:border-white/10">
-                    hasta {formatPrice(offer.maxPrice)}
+                {hasDiscount ? (
+                  <span className="font-mono text-xs tabular-nums text-zinc-400 line-through dark:text-white/40">
+                    {formatPrice(offer.originalPrice!)}
+                  </span>
+                ) : null}
+                {discount > 0 ? (
+                  <span className="rounded-md border border-black/10 bg-[#f6f6f3] px-1.5 py-0.5 font-mono text-[11px] font-bold text-zinc-800 dark:border-white/10 dark:bg-[#14141a] dark:text-white/85">
+                    -{discount}%
                   </span>
                 ) : null}
               </div>
-              {hasDiscount ? (
-                <span className="text-xs font-semibold text-slate-400 dark:text-white/30 line-through decoration-slate-400 dark:decoration-white/30 font-mono mt-0.5">
-                  {formatPrice(offer.originalPrice!)}
-                </span>
-              ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {discount > 0 ? (
-                <span className="rounded-lg bg-purple-500/15 dark:bg-purple-500/20 border border-purple-500/30 px-2.5 py-1 text-[10px] font-mono font-black uppercase text-purple-900 dark:text-purple-300">
-                  -{discount}%
-                </span>
-              ) : null}
-              {storeSavings > 0 ? (
-                <span className="rounded-lg bg-accent/20 dark:bg-accent/20 border border-accent/40 px-2.5 py-1 text-[10px] font-mono font-black uppercase text-slate-950 dark:text-accent-text shadow-sm">
-                  ⚡ Ahorras {formatPrice(storeSavings)}
-                </span>
-              ) : null}
-            </div>
+            {storeSavings > 0 ? (
+              <span className="rounded-lg bg-accent/15 px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-[#09090b] dark:bg-accent/15 dark:text-accent-text">
+                Ahorras {formatPrice(storeSavings)}
+              </span>
+            ) : null}
           </div>
 
-          {/* Direct CTA Buttons */}
-          <div className="grid w-full min-w-0 gap-2 grid-cols-1">
+          {offer.maxPrice > offer.minPrice && offer.minPrice > 0 ? (
+            <p className="mt-1 font-mono text-xs tabular-nums text-zinc-500 dark:text-white/45">
+              hasta {formatPrice(offer.maxPrice)} entre tiendas
+            </p>
+          ) : null}
+
+          <div className="mt-3.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
+            <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${freshnessStyles}`}>
+              {freshnessLabel}
+            </span>
+            {hasValidPriceDate ? (
+              <time className="font-mono text-[11px] text-zinc-500 dark:text-white/45" dateTime={priceLastSeenDate.toISOString()}>
+                {formatDateTime(priceLastSeenDate)}
+              </time>
+            ) : null}
+          </div>
+          {!offer.inStock ? (
+            <p className="mt-2 text-xs font-semibold text-orange-700 dark:text-orange-300">
+              Sin stock detectado
+            </p>
+          ) : null}
+
+          <div className="mt-4">
             {offer.product?.brandKey && offer.product.modelSlug && offer.storeCount > 1 ? (
               <Link
-                className="flex items-center justify-center min-w-0 rounded-xl bg-accent px-4 py-3 text-center text-xs sm:text-sm font-black text-[#070709] transition-all hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-[0_0_20px_rgba(192,255,0,0.4)] uppercase tracking-[0.1em] font-mono shadow-md"
-                href={`/productos/${offer.product.brandKey}/${offer.product.modelSlug}`}
+                className="flex min-h-11 w-full min-w-0 items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-center text-sm font-bold text-accent-foreground transition-colors duration-200 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                href={productHref!}
               >
-                Comparar en {offer.storeCount} tiendas ↗
+                Comparar en {offer.storeCount} tiendas <span aria-hidden="true" className="ml-2">↗</span>
               </Link>
             ) : (
               <OutboundLink
-                className="flex items-center justify-center min-w-0 rounded-xl px-4 py-3 text-center text-xs sm:text-sm font-bold uppercase tracking-[0.1em] font-mono transition-all border border-slate-300 dark:border-white/10 bg-slate-100 dark:bg-white/5 text-slate-800 dark:text-white/80 hover:-translate-y-0.5 hover:border-accent/50 hover:bg-slate-200 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-accent-text"
+                className="flex min-h-11 w-full min-w-0 items-center justify-center rounded-xl border border-black/15 bg-[#f6f6f3] px-4 py-2.5 text-center text-sm font-semibold text-[#09090b] transition-colors duration-200 hover:border-accent hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent dark:border-white/15 dark:bg-[#14141a] dark:text-white/85 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"
                 offerId={offer.id}
                 eventData={{
                   origen: analyticsOrigin,

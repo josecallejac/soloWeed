@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import Link from "next/link";
@@ -8,6 +9,11 @@ import { buildMatchSuggestions } from "@/lib/matching";
 import { MatchSuggestionsClient } from "./match-client";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Revisión de matches",
+  robots: { index: false, follow: false },
+};
 
 const PAGE_SIZE = 30;
 
@@ -24,12 +30,20 @@ type InternalMatchesProps = {
   }>;
 };
 
-type ReviewOffer = Prisma.OfferGetPayload<{
-  include: {
-    product: true;
-    store: true;
-  };
-}> & { brandKey?: string | null };
+type ReviewOffer = {
+  brand: string | null;
+  brandKey: string | null;
+  category: string;
+  id: number;
+  imageUrl: string | null;
+  price: number;
+  product: { brandKey: string | null; modelSlug: string | null } | null;
+  productId: number | null;
+  store: { id: number; name: string };
+  storeId: number;
+  title: string;
+  url: string;
+};
 
 export default async function InternalMatches({ searchParams }: InternalMatchesProps) {
   await requireAdmin();
@@ -79,41 +93,50 @@ export default async function InternalMatches({ searchParams }: InternalMatchesP
   }));
 
   return (
-    <main className="min-h-screen bg-[#f4f1e8] px-5 py-6 text-[#17150f] sm:px-8 lg:px-10">
-      <section className="mx-auto w-full max-w-7xl">
-        <header className="flex flex-col gap-5 rounded-[2rem] bg-[#17150f] p-6 text-[#f8f4df] shadow-[10px_10px_0_#bddf57] sm:flex-row sm:items-end sm:justify-between">
+    <div className="min-h-screen overflow-x-clip bg-[#f6f6f3] text-[#09090b] dark:bg-[#050507] dark:text-[#fafafa]">
+      <header className="border-b border-black/10 bg-[#09090d] text-white dark:border-white/10">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-6 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:px-10">
           <div>
             <div className="flex flex-wrap items-center gap-3">
-              <Link className="text-sm font-black uppercase tracking-[0.2em] text-[#bddf57]" href="/">
-                SoloWeed
+              <Link className="inline-flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-[0.2em] text-[#86B874]" href="/">
+                <span aria-hidden="true" className="size-2 rounded-full bg-[#74A662]" />
+                SoloWeed · Panel interno
+              </Link>
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/reportes">
+                Reportes
+              </Link>
+              <Link className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/70 transition-colors hover:text-[#86B874]" href="/interno/inteligencia-precios">
+                Inteligencia de precios
               </Link>
               <LogoutButton />
             </div>
-            <h1 className="mt-3 text-4xl font-black tracking-[-0.05em] sm:text-6xl">Revisión de matches</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#f8f4df]/70">
+            <h1 className="mt-4 font-display text-3xl font-extrabold tracking-[-0.035em] text-white sm:text-5xl">Revisión de matches</h1>
+            <p className="mt-2.5 max-w-2xl text-sm leading-6 text-white/65">
               Panel interno para aprobar o rechazar coincidencias sugeridas antes de consolidarlas como comparaciones reales.
             </p>
           </div>
-          <div className="grid grid-cols-3 gap-2 text-center text-sm sm:grid-cols-5">
-            <Stat label="Pendientes" value={String(data.stats.pending)} />
+          <div className="grid grid-cols-3 gap-2.5 text-sm sm:grid-cols-5">
+            <Stat label="Pendientes" value={String(data.stats.pending)} highlight />
             <Stat label="Aprobados" value={String(data.stats.approved)} />
             <Stat label="Rechazados" value={String(data.stats.rejected)} />
             <Stat label="Mostrados" value={String(data.stats.shown)} />
             <Stat label="Total parejas" value={String(data.stats.totalPairs)} />
           </div>
-        </header>
+        </div>
+      </header>
 
-        <form className="mt-8 rounded-[2rem] border border-black/10 bg-white p-4 shadow-[6px_6px_0_#17150f]">
+      <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 lg:px-10" id="main-content">
+        <form className="rounded-2xl border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-[#0c0c10]">
           <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_1fr]">
-            <select className="min-h-12 rounded-2xl border border-black/10 px-4 font-bold" defaultValue={selectedCategory} name="category">
-              <option value="">Todas las categorias</option>
+            <select aria-label="Filtrar por categoría" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" defaultValue={selectedCategory} name="category">
+              <option value="">Todas las categorías</option>
               {data.categories.map((category) => (
                 <option key={category} value={category}>
                   {category}
                 </option>
               ))}
             </select>
-            <select className="min-h-12 rounded-2xl border border-black/10 px-4 font-bold" defaultValue={selectedBrand} name="brand">
+            <select aria-label="Filtrar por marca" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" defaultValue={selectedBrand} name="brand">
               <option value="">Todas las marcas</option>
               {data.brands.map((brand) => (
                 <option key={brand} value={brand}>
@@ -121,7 +144,7 @@ export default async function InternalMatches({ searchParams }: InternalMatchesP
                 </option>
               ))}
             </select>
-            <select className="min-h-12 rounded-2xl border border-black/10 px-4 font-bold" defaultValue={selectedStore} name="store">
+            <select aria-label="Filtrar por tienda" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" defaultValue={selectedStore} name="store">
               <option value="">Todas las tiendas</option>
               {data.stores.map((store) => (
                 <option key={store} value={store}>
@@ -129,22 +152,22 @@ export default async function InternalMatches({ searchParams }: InternalMatchesP
                 </option>
               ))}
             </select>
-            <select className="min-h-12 rounded-2xl border border-black/10 px-4 font-bold" defaultValue={selectedStatus} name="status">
+            <select aria-label="Filtrar por estado" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" defaultValue={selectedStatus} name="status">
               <option value="pending">Pendientes</option>
               <option value="approved">Aprobados</option>
               <option value="rejected">Rechazados</option>
             </select>
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_80px_80px_auto]">
-            <input className="min-h-12 rounded-2xl border border-black/10 px-4 font-bold" name="q" placeholder="Buscar en titulos..." defaultValue={query} />
-            <input className="min-h-12 rounded-2xl border border-black/10 px-3 text-center font-bold" name="minScore" placeholder="Min %" defaultValue={params.minScore} type="number" min="0" max="100" />
-            <input className="min-h-12 rounded-2xl border border-black/10 px-3 text-center font-bold" name="maxScore" placeholder="Max %" defaultValue={params.maxScore} type="number" min="0" max="100" />
-            <button className="min-h-12 rounded-2xl bg-[#bddf57] px-6 font-black">Filtrar</button>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_92px_92px_auto]">
+            <input aria-label="Buscar en títulos" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3.5 text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="q" placeholder="Buscar en títulos..." defaultValue={query} />
+            <input aria-label="Puntaje mínimo (%)" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3 text-center font-mono text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="minScore" placeholder="Mín %" defaultValue={params.minScore} type="number" min="0" max="100" />
+            <input aria-label="Puntaje máximo (%)" className="min-h-11 rounded-xl border border-black/12 bg-[#f6f6f3] px-3 text-center font-mono text-sm font-semibold dark:border-white/12 dark:bg-[#14141a]" name="maxScore" placeholder="Máx %" defaultValue={params.maxScore} type="number" min="0" max="100" />
+            <button className="min-h-11 rounded-xl bg-accent px-6 text-xs font-bold text-accent-foreground transition-colors hover:bg-accent-hover" type="submit">Filtrar</button>
           </div>
         </form>
 
         <div className="mt-4">
-          <Suspense fallback={<div className="mt-8 rounded-[2rem] border border-dashed border-black/20 bg-white p-10 text-center text-sm font-bold text-black/50">Cargando sugerencias...</div>}>
+          <Suspense fallback={<div className="mt-6 rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center text-sm font-semibold text-zinc-500 dark:border-white/15 dark:bg-[#0c0c10] dark:text-white/55">Cargando sugerencias...</div>}>
             <MatchSuggestionsClient
               page={page}
               pageSize={PAGE_SIZE}
@@ -154,8 +177,8 @@ export default async function InternalMatches({ searchParams }: InternalMatchesP
             />
           </Suspense>
         </div>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 
@@ -169,21 +192,38 @@ type ReviewFilters = {
 
 async function getMatchReviewData(selectedCategory: string, selectedStatus: string, filters: ReviewFilters = {}) {
   const where: Prisma.OfferWhereInput = selectedCategory ? { category: selectedCategory } : {};
-  const [rawOffers, decisions, categories, brands, stores, pending, approved, rejected] = await Promise.all([
+  const [offers, decisions, categories, brands, stores] = await Promise.all([
     prisma.offer.findMany({
       where,
-      include: { product: true, store: true },
+      select: {
+        brand: true,
+        brandKey: true,
+        category: true,
+        id: true,
+        imageUrl: true,
+        price: true,
+        product: { select: { brandKey: true, modelSlug: true } },
+        productId: true,
+        store: { select: { id: true, name: true } },
+        storeId: true,
+        title: true,
+        url: true,
+      },
       orderBy: [{ category: "asc" }, { brand: "asc" }, { price: "asc" }],
     }),
     getMatchDecisions(),
     prisma.offer.findMany({ distinct: ["category"], orderBy: { category: "asc" }, select: { category: true } }),
     prisma.offer.findMany({ distinct: ["brandKey"], orderBy: { brandKey: "asc" }, select: { brandKey: true }, where: { brandKey: { not: null } } }),
     prisma.store.findMany({ orderBy: { name: "asc" }, select: { name: true } }),
-    countMatchDecisions("pending"),
-    countMatchDecisions("approved"),
-    countMatchDecisions("rejected"),
   ]);
-  const offers = await attachOfferBrandKeys(rawOffers);
+  let pending = 0;
+  let approved = 0;
+  let rejected = 0;
+  for (const decision of decisions) {
+    if (decision.status === "pending") pending += 1;
+    else if (decision.status === "approved") approved += 1;
+    else if (decision.status === "rejected") rejected += 1;
+  }
   const decisionMap = new Map(decisions.map((decision) => [getDecisionKey(decision.seedOfferId, decision.candidateOfferId), decision.status]));
   let suggestions = buildSuggestionsForPage(offers, decisionMap, selectedStatus);
 
@@ -276,31 +316,9 @@ async function getMatchReviewData(selectedCategory: string, selectedStatus: stri
 }
 
 async function getMatchDecisions() {
-  return prisma.$queryRaw<Array<{ candidateOfferId: number; seedOfferId: number; status: string }>>`
-    SELECT "seedOfferId", "candidateOfferId", "status" FROM "MatchDecision"
-  `;
-}
-
-async function countMatchDecisions(status: string) {
-  const rows = await prisma.$queryRaw<Array<{ count: bigint }>>`
-    SELECT COUNT(*) AS count FROM "MatchDecision" WHERE "status" = ${status}
-  `;
-
-  return Number(rows[0]?.count ?? 0);
-}
-
-async function attachOfferBrandKeys(offers: Prisma.OfferGetPayload<{ include: { product: true; store: true } }>[]) {
-  if (offers.length === 0) {
-    return [];
-  }
-
-  const ids = offers.map((offer) => offer.id).join(",");
-  const rows = await prisma.$queryRawUnsafe<Array<{ brandKey: string | null; id: number }>>(
-    `SELECT "id", "brandKey" FROM "Offer" WHERE "id" IN (${ids})`,
-  );
-  const brandKeysByOfferId = new Map(rows.map((row) => [row.id, row.brandKey]));
-
-  return offers.map((offer) => ({ ...offer, brandKey: brandKeysByOfferId.get(offer.id) ?? null }));
+  return prisma.matchDecision.findMany({
+    select: { candidateOfferId: true, seedOfferId: true, status: true },
+  });
 }
 
 function buildSuggestionsForPage(offers: ReviewOffer[], decisionMap: Map<string, string>, selectedStatus: string) {
@@ -330,11 +348,11 @@ function getDecisionKey(seedOfferId: number, candidateOfferId: number) {
   return `${seedOfferId}:${candidateOfferId}`;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, highlight = false }: { label: string; value: string; highlight?: boolean }) {
   return (
-    <div className="rounded-2xl bg-[#f8f4df]/10 px-4 py-3">
-      <span className="block text-2xl font-black">{value}</span>
-      <span className="text-xs font-bold uppercase tracking-[0.14em] text-[#f8f4df]/55">{label}</span>
+    <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-center">
+      <span className={`block font-mono text-2xl font-extrabold tabular-nums ${highlight ? "text-[#86B874]" : "text-white"}`}>{value}</span>
+      <span className="text-[11px] font-semibold text-white/60">{label}</span>
     </div>
   );
 }

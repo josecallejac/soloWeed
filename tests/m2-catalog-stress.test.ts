@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import Home, { generateMetadata } from "../src/app/page";
 import { getCatalogData } from "../src/app/catalog-data";
 import { applyPriceFilter, applySort } from "../src/lib/catalog";
-import { CategoryFilterChips } from "../src/components/category-filter-chips";
 import { OfferCard } from "../src/components/offer-card";
 
 describe("Milestone 2 Catalog & Navigation Empirical Stress Tests", () => {
@@ -62,27 +61,6 @@ describe("Milestone 2 Catalog & Navigation Empirical Stress Tests", () => {
         const pageElement = await Home({ searchParams });
         assert.ok(pageElement);
       }
-    });
-
-    it("verifies CategoryFilterChips renders cleanly with zero or many categories", () => {
-      const mockCategories = [
-        { category: "Papelillos", count: 42 },
-        { category: "Bongs", count: 18 },
-        { category: "Vaporizadores herbales", count: 10 },
-      ];
-
-      const chipsElement = CategoryFilterChips({
-        categories: mockCategories,
-        query: "",
-        selectedCategory: "Papelillos",
-        sort: "price_asc",
-        minPrice: "1000",
-        maxPrice: "50000",
-        stores: ["astrogrowshop"],
-      });
-
-      assert.ok(chipsElement);
-      assert.equal(chipsElement.type, "div");
     });
   });
 
@@ -197,8 +175,8 @@ describe("Milestone 2 Catalog & Navigation Empirical Stress Tests", () => {
 
       const offerCardElement = OfferCard({ offer: mockOffer, rank: 1 });
       assert.ok(offerCardElement);
-      assert.match(offerCardElement.props.className, /grid/);
-      assert.match(offerCardElement.props.className, /sm:grid-cols-\[190px_minmax\(0,1fr\)\]/);
+      assert.equal(offerCardElement.type, "article");
+      assert.match(offerCardElement.props.className, /flex/);
     });
   });
 });

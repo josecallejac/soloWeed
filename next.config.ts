@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
     // El catálogo de imágenes de las tiendas es estable: 30 días de cache
     // evita reoptimizar las mismas variantes en cada ciclo.
     minimumCacheTTL: 2_592_000,
-    // Solo los CDNs de las 4 tiendas scrapeadas: un wildcard convierte
+    // Solo los CDNs de los 6 growshops monitoreados: un wildcard convierte
     // /_next/image en un proxy abierto de imágenes para terceros.
     remotePatterns: [
       { protocol: "https", hostname: "cdnx.jumpseller.com" },
@@ -44,6 +44,10 @@ const nextConfig: NextConfig = {
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+      {
+        key: "Content-Security-Policy",
+        value: "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+      },
     ];
 
     if (process.env.NODE_ENV === "production") {
@@ -56,7 +60,41 @@ const nextConfig: NextConfig = {
       });
     }
 
+    const privateNoIndexHeaders = [
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+      { key: "Cache-Control", value: "private, no-store" },
+    ];
+
     return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
+        source: "/manifest.webmanifest",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        ],
+      },
+      {
+        source: "/interno/:path*",
+        headers: privateNoIndexHeaders,
+      },
+      {
+        source: "/api/:path*",
+        headers: privateNoIndexHeaders,
+      },
+      {
+        source: "/ir/:path*",
+        headers: privateNoIndexHeaders,
+      },
+      {
+        source: "/precios/:path*",
+        headers: privateNoIndexHeaders,
+      },
       {
         source: "/:path*",
         headers: securityHeaders,

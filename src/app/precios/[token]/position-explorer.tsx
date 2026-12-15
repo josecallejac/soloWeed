@@ -70,7 +70,7 @@ export function PositionExplorer({ positions, storeName }: PositionExplorerProps
             {visible.map((row) => (
               <tr className="border-t border-white/10 text-white/80" key={row.productId}>
                 <th className="max-w-xs px-4 py-3 text-left font-bold text-white" scope="row">
-                  {row.productPath ? <a className="rounded-sm hover:text-[#c8ff52] hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c8ff52]" href={row.productPath}>{row.productName}</a> : row.productName}
+                  {row.productPath ? <a className="rounded-sm hover:text-[#86B874] hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#74A662]" href={row.productPath}>{row.productName}</a> : row.productName}
                 </th>
                 <td className="whitespace-nowrap px-4 py-3 font-black">{formatPrice(row.myPrice)}</td>
                 <td className="whitespace-nowrap px-4 py-3">{formatPrice(row.marketMedianPrice)}</td>
@@ -88,7 +88,7 @@ export function PositionExplorer({ positions, storeName }: PositionExplorerProps
       ) : null}
 
       <details className="mt-4 rounded-2xl border border-white/15 bg-white/[0.05] px-4 py-3 text-sm text-white/70">
-        <summary className="cursor-pointer rounded-sm font-black text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c8ff52]">¿Cómo leo estos datos?</summary>
+        <summary className="cursor-pointer rounded-sm font-black text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#74A662]">¿Cómo leo estos datos?</summary>
         <div className="mt-3 grid gap-3 text-xs leading-5 sm:grid-cols-3">
           <p><strong className="block text-white">Precio central</strong>Es el precio que queda al medio entre los competidores. Una oferta extrema no lo distorsiona.</p>
           <p><strong className="block text-white">Más bajo</strong>Es el menor precio reciente detectado. Sirve para reaccionar, pero no representa por sí solo a todo el mercado.</p>
@@ -103,7 +103,7 @@ function FilterButton({ active, children, count, onClick }: { active: boolean; c
   return (
     <button
       aria-pressed={active}
-      className={`rounded-full border px-4 py-2 text-xs font-black transition focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c8ff52] ${active ? "border-[#c8ff52] bg-[#c8ff52] text-[#17150f]" : "border-white/25 bg-white/[0.05] text-white/75 hover:border-white/50 hover:text-white"}`}
+      className={`rounded-full border px-4 py-2 text-xs font-black transition focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#74A662] ${active ? "border-[#74A662] bg-[#74A662] text-[#050507]" : "border-white/25 bg-white/[0.05] text-white/75 hover:border-white/50 hover:text-white"}`}
       onClick={onClick}
       type="button"
     >
@@ -118,7 +118,7 @@ function PositionBadge({ row, showDifference = false }: { row: PositionExplorerR
     ? "border-red-300/40 bg-red-400/15 text-red-100"
     : signal === "aligned"
       ? "border-[#f2c94c]/40 bg-[#f2c94c]/15 text-[#ffe58a]"
-      : "border-[#c8ff52]/40 bg-[#c8ff52]/15 text-[#dfff9a]";
+      : "border-[#74A662]/45 bg-[#74A662]/15 text-[#c5e0b8]";
   const difference = positionGapPercent(row);
   return (
     <span className="inline-flex flex-col items-start gap-1">
@@ -141,7 +141,7 @@ function MobilePositionCard({ row, storeName }: { row: PositionExplorerRow; stor
         {difference === 0 ? "Está justo en el precio central." : `${formatPrice(Math.abs(difference))} ${difference > 0 ? "sobre" : "bajo"} el precio central.`}
         {" "}Posición {row.priceRank} de {row.marketStoreCount}.
       </p>
-      {row.productPath ? <a className="mt-3 inline-flex rounded-sm text-xs font-black uppercase tracking-[0.1em] text-[#c8ff52] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c8ff52]" href={row.productPath}>Abrir comparación</a> : null}
+      {row.productPath ? <a className="mt-3 inline-flex rounded-sm text-xs font-black uppercase tracking-[0.1em] text-[#86B874] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#74A662]" href={row.productPath}>Abrir comparación</a> : null}
     </article>
   );
 }

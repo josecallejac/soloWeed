@@ -1,44 +1,51 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CatalogLanding } from "@/app/catalog-landing";
 import { getCatalogData } from "@/app/catalog-data";
 import { findCategoryBySlug, categoryLandingPath } from "@/lib/catalog-landing";
-import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { parseStrictPage } from "@/lib/catalog-pagination";
+import { buildCategoryMetadata } from "@/lib/catalog-seo";
 
 export const dynamic = "force-dynamic";
 
 type CategoryPageProps = {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-async function resolveCategory(slug: string) {
+const resolveCategory = cache(async (slug: string) => {
   const data = await getCatalogData("", "", { sort: "stores_desc" });
   return { category: findCategoryBySlug(data.categories, slug), data };
-}
+});
 
-export async function generateMetadata({ params }: CategoryPageProps): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: CategoryPageProps): Promise<Metadata> {
   const { category } = await resolveCategory((await params).slug);
   if (!category) {
     return { title: "Categoría no encontrada", robots: { index: false, follow: false } };
   }
 
-  const title = `${category.category} | Comparar precios`;
-  const description = `Compara precios y disponibilidad de ${category.category.toLowerCase()} en growshops de Chile.`;
-  const canonical = categoryLandingPath(category.category);
-  return {
-    title,
-    description,
-    alternates: { canonical },
-    robots: { index: true, follow: true },
-    openGraph: { title, description, url: `${SITE_URL}${canonical}`, type: "website", siteName: SITE_NAME, locale: "es_CL" },
-  };
+  const queryParams = (await searchParams) ?? {};
+  const basePath = categoryLandingPath(category.category);
+  return buildCategoryMetadata(category.category, basePath, { searchParams: queryParams });
 }
 
-export default async function CategoryPage({ params }: CategoryPageProps) {
+export default async function CategoryPage({ params, searchParams }: CategoryPageProps) {
   const { category } = await resolveCategory((await params).slug);
   if (!category) notFound();
 
-  const data = await getCatalogData("", category.category, { sort: "stores_desc", page: 1 });
+  const queryParams = (await searchParams) ?? {};
+  const pageResult = parseStrictPage(queryParams.page);
+  if (!pageResult.ok) {
+    notFound();
+  }
+
+  const page = pageResult.page;
+  const data = await getCatalogData("", category.category, { sort: "stores_desc", page });
+  if (data.dbReady && data.totalPages > 0 && page > data.totalPages) {
+    notFound();
+  }
+
   return (
     <CatalogLanding
       canonicalPath={categoryLandingPath(category.category)}

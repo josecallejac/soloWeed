@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../src/lib/prisma";
 
 type ProductRow = {
@@ -81,7 +82,7 @@ const GENERIC_TOKENS = new Set([
 ]);
 
 async function main() {
-  const [products, offers] = await Promise.all([
+  const [products, offers, linkedPairs] = await Promise.all([
     prisma.$queryRaw<ProductRow[]>`
       SELECT "id", "name", "brand", "brandKey", "modelKey", "modelSlug", "category"
       FROM "Product"
@@ -94,8 +95,34 @@ async function main() {
       WHERE o."productId" IS NULL
       ORDER BY o."category", o."brandKey", o."title"
     `,
+    prisma.$queryRaw<Array<{ productId: number; storeId: number }>>`
+      SELECT DISTINCT "productId", "storeId"
+      FROM "Offer"
+      WHERE "productId" IS NOT NULL
+    `,
   ]);
-  const candidates = pickBestCandidates(products, offers);
+
+  const storesByProduct = new Map<number, Set<number>>();
+  for (const row of linkedPairs) {
+    const storeSet = storesByProduct.get(row.productId) ?? new Set<number>();
+    storeSet.add(row.storeId);
+    storesByProduct.set(row.productId, storeSet);
+  }
+
+  // Excluir productos congelados (>=4 tiendas) de la expansión heurística automática.
+  const eligibleProducts = products.filter((product) => (storesByProduct.get(product.id)?.size ?? 0) < 4);
+  const rawCandidates = pickBestCandidates(eligibleProducts, offers);
+  const candidates: Candidate[] = [];
+  const plannedStoresByProduct = new Map<number, Set<number>>(
+    [...storesByProduct.entries()].map(([productId, storeSet]) => [productId, new Set(storeSet)]),
+  );
+  for (const candidate of rawCandidates) {
+    const storeSet = plannedStoresByProduct.get(candidate.product.id) ?? new Set<number>();
+    if (storeSet.has(candidate.offer.storeId)) continue;
+    storeSet.add(candidate.offer.storeId);
+    plannedStoresByProduct.set(candidate.product.id, storeSet);
+    candidates.push(candidate);
+  }
 
   console.log(`Expand mode: ${APPLY ? "apply" : "dry-run"}`);
   console.log(`Minimum score: ${MIN_SCORE}`);
@@ -107,19 +134,33 @@ async function main() {
     );
   }
 
-  if (!APPLY) return;
+  if (!APPLY || candidates.length === 0) return;
 
-  for (const candidate of candidates) {
-    await prisma.offer.update({
-      where: { id: candidate.offer.id },
-      data: {
-        productId: candidate.product.id,
-        category: candidate.product.category,
-      },
-    });
-  }
+  const updatedCount = await prisma.$transaction(
+    async (tx) => {
+      let applied = 0;
+      for (const candidate of candidates) {
+        const currentLinked = await tx.offer.findMany({
+          where: { productId: candidate.product.id },
+          select: { storeId: true },
+        });
+        const distinctStores = new Set(currentLinked.map((row) => row.storeId));
+        if (distinctStores.size >= 4 || distinctStores.has(candidate.offer.storeId)) continue;
+        const result = await tx.offer.updateMany({
+          where: { id: candidate.offer.id, productId: null },
+          data: {
+            productId: candidate.product.id,
+            category: candidate.product.category,
+          },
+        });
+        applied += result.count;
+      }
+      return applied;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 },
+  );
 
-  console.log(`Updated offers: ${candidates.length}`);
+  console.log(`Updated offers: ${updatedCount}`);
 }
 
 function pickBestCandidates(products: ProductRow[], offers: OfferRow[]) {
@@ -149,7 +190,7 @@ function getUnitPack(text: string) {
 }
 
 function getAngle(text: string) {
-  const match = text.match(/\b(45|90)\s*(?:°||grados|grado)\b/);
+  const match = text.match(/\b(45|90)\s*(?:°|grados|grado)\b/);
   return match ? match[1] : null;
 }
 

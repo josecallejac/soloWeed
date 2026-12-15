@@ -9,12 +9,20 @@ import { OfferCard } from "@/components/offer-card";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { EmptyState } from "@/components/empty-state";
+import { ParaphernaliaIcon, getShortCategoryLabel } from "@/components/paraphernalia-icons";
 import { getCatalogData, CATALOG_PAGE_LIMIT } from "./catalog-data";
 import type { Metadata } from "next";
 import { buildHomeJsonLd } from "@/lib/seo";
-import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { SITE_URL } from "@/lib/site";
 import { serializeCatalogCard } from "@/lib/catalog-card";
+import { ActiveCatalogFilters } from "@/components/active-catalog-filters";
+import { JsonLd } from "@/components/json-ld";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { CatalogPagination } from "@/components/catalog-pagination";
+import { parseStrictPage } from "@/lib/catalog-pagination";
+import { buildHomeMetadata } from "@/lib/catalog-seo";
+import { categoryLandingPath } from "@/lib/catalog-landing";
 
 export const dynamic = "force-dynamic";
 
@@ -22,25 +30,7 @@ export async function generateMetadata(
   { searchParams }: HomeProps
 ): Promise<Metadata> {
   const params = (await searchParams) ?? {};
-  const isFiltered = Boolean(
-    params.brand || params.category || params.q || params.store || params.minPrice || params.maxPrice || params.sort || params.page,
-  );
-  const description = "Compara precios de bongs, vaporizadores, papelillos y toda la parafernalia en los mejores growshops de Chile. Encuentra el mejor precio siempre.";
-
-  return {
-    title: `${SITE_NAME} | El mejor comparador de precios de parafernalia en Chile`,
-    description,
-    robots: isFiltered ? { index: false, follow: true } : { index: true, follow: true },
-    alternates: { canonical: "/" },
-    openGraph: {
-      title: `${SITE_NAME} | El mejor comparador de precios de parafernalia`,
-      description,
-      type: "website",
-      siteName: SITE_NAME,
-      locale: "es_CL",
-      url: SITE_URL,
-    },
-  };
+  return buildHomeMetadata({ searchParams: params });
 }
 
 type HomeProps = {
@@ -68,8 +58,15 @@ export default async function Home({ searchParams }: HomeProps) {
   const selectedStores = storeRaw
     ? (Array.isArray(storeRaw) ? storeRaw : storeRaw.split(",").map((s) => s.trim()).filter(Boolean))
     : [];
-  const page = Math.max(1, typeof params.page === "string" ? parseInt(params.page, 10) || 1 : 1);
+  const pageResult = parseStrictPage(params.page);
+  if (!pageResult.ok) {
+    notFound();
+  }
+  const page = pageResult.page;
   const data = await getCatalogData(query, selectedCategory, { maxPrice, minPrice, sort, storeFilter: selectedStores, page, brandFilter: selectedBrand });
+  if (data.dbReady && data.totalPages > 0 && page > data.totalPages) {
+    notFound();
+  }
   // La primera página se renderiza en el servidor, pero sus props todavía
   // pueden quedar en el payload RSC. No envíes el Product completo (descripción,
   // claves internas y timestamps) cuando la tarjeta solo necesita dos campos.
@@ -82,6 +79,38 @@ export default async function Home({ searchParams }: HomeProps) {
   const nearFullCoverageLevel = Math.max(1, totalCoverageStores - 1);
   const highCoverageLevel = Math.max(1, totalCoverageStores - 2);
   const mediumCoverageLevel = Math.max(1, totalCoverageStores - 3);
+
+  const coverageRows = [
+    {
+      level: fullCoverageLevel,
+      label: fullCoverageLevel === totalCoverageStores ? "Cobertura total" : `${fullCoverageLevel} growshops`,
+      count: data.coverage.full,
+      highlight: true,
+    },
+    {
+      level: nearFullCoverageLevel,
+      label: `${nearFullCoverageLevel} growshops`,
+      count: data.coverage.tiers[nearFullCoverageLevel] ?? 0,
+      highlight: false,
+    },
+    {
+      level: highCoverageLevel,
+      label: `${highCoverageLevel} growshops`,
+      count: data.coverage.tiers[highCoverageLevel] ?? 0,
+      highlight: false,
+    },
+    {
+      level: mediumCoverageLevel,
+      label: `${mediumCoverageLevel} growshops`,
+      count: data.coverage.tiers[mediumCoverageLevel] ?? 0,
+      highlight: false,
+    },
+  ].filter((row, index, list) => row.level >= 2 && list.findIndex((other) => other.level === row.level) === index);
+
+  const maxTierCount = Math.max(1, ...coverageRows.map((row) => row.count));
+  const totalComparableProducts = data.categories.reduce((sum, cat) => sum + cat.count, 0);
+  const hasCoverageData = data.dbReady && (data.coverage.full > 0 || data.coverage.high > 0 || data.coverage.mid > 0);
+  const dockCategories = [...data.categories].sort((a, b) => b.count - a.count);
 
   const jsonLd = buildHomeJsonLd(SITE_URL);
 
@@ -97,121 +126,175 @@ export default async function Home({ searchParams }: HomeProps) {
   const infiniteKey = `${query}|${selectedCategory}|${selectedBrand}|${sort}|${params.minPrice ?? ""}|${params.maxPrice ?? ""}|${selectedStores.join(",")}|${data.page}`;
 
   return (
-    <main className="min-h-screen overflow-hidden bg-white dark:bg-[#070709] text-zinc-900 dark:text-[#fafafa] transition-colors duration-300">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      
-      {/* Sticky Header at top shell */}
-      <SiteHeader subtitle="Compara parafernalia" />
+    <div className="min-h-screen overflow-x-clip bg-[#f6f6f3] dark:bg-[#050507] text-[#09090b] dark:text-[#fafafa] transition-colors duration-300">
+      <JsonLd data={jsonLd} />
 
-      {/* Catalog Hero */}
-      <section className="relative border-b border-slate-200 dark:border-white/10 bg-slate-50/60 dark:bg-[#070709]/80 text-slate-900 dark:text-white transition-colors duration-300 ">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(192,255,0,0.12)_0,transparent_40%),radial-gradient(circle_at_80%_20%,rgba(57,255,20,0.08)_0,transparent_40%)] opacity-30 pointer-events-none" />
-        <div className="relative mx-auto flex w-full max-w-7xl flex-col px-5 py-10 sm:px-8 lg:px-10 gap-8">
-          <div className="flex flex-col items-center justify-center w-full max-w-5xl mx-auto text-center gap-8">
-            <div className="w-full">
-              <SearchBox query={query} />
-            </div>
+      {/* Sticky Header */}
+      <SiteHeader subtitle="Parafernalia · Chile" />
 
-            <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] font-black uppercase tracking-wider">
-              <Link className="rounded-xl border border-slate-300 bg-white/70 px-4 py-2.5 text-slate-700 transition hover:border-accent hover:text-slate-950 dark:border-white/15 dark:bg-white/5 dark:text-white/70 dark:hover:text-accent-text" href="/oportunidades">Ver Radar de oportunidades</Link>
-              <Link className="rounded-xl border border-slate-300 bg-white/70 px-4 py-2.5 text-slate-700 transition hover:border-accent hover:text-slate-950 dark:border-white/15 dark:bg-white/5 dark:text-white/70 dark:hover:text-accent-text" href="/lista">Abrir Mi lista</Link>
-              <Link className="rounded-xl border border-accent/50 bg-accent/10 px-4 py-2.5 text-slate-900 transition hover:bg-accent/20 dark:text-accent-text" href="/canasta">Comparar una canasta</Link>
-            </div>
-
-            {/* Store Coverage Counter Grid */}
-            <div className="w-full">
-              {data.dbReady && (data.coverage.full > 0 || data.coverage.high > 0 || data.coverage.mid > 0) ? (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 text-left">
-                  {/* Cobertura total */}
-                  <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c0c10]/90 p-4 sm:p-5  shadow-md dark:shadow-xl transition-all duration-300 hover:-translate-y-1 hover:border-accent/50 hover:shadow-[0_10px_30px_rgba(192,255,0,0.2)]">
-                    <div className="absolute -top-12 -right-12 size-24 rounded-full bg-accent/10 blur-xl group-hover:bg-accent/25 transition-all pointer-events-none" />
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 dark:bg-accent/20 px-2.5 py-1 text-[11px] font-black uppercase font-mono tracking-wider text-slate-900 dark:text-accent-text border border-accent/30">
-                        <span>🏆</span> {fullCoverageLevel} Growshops
-                      </span>
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 dark:text-white/40">
-                        {fullCoverageLevel === totalCoverageStores ? "100% Total" : `${fullCoverageLevel}/${totalCoverageStores}`}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-3">
-                      <span className="text-3xl sm:text-5xl font-black font-display font-mono tracking-tight text-slate-900 dark:text-white group-hover:text-[#050507] dark:group-hover:text-accent-text transition-colors">
-                        {data.coverage.full > 0 ? data.coverage.full : "—"}
-                      </span>
-                      <span className="text-xs font-mono font-bold text-slate-400 dark:text-white/40 uppercase">productos</span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-black font-mono uppercase tracking-wider text-slate-700 dark:text-white/80">
-                      Cobertura Total
-                    </p>
-                  </div>
-
-                  {/* Una tienda faltante */}
-                  <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c0c10]/90 p-4 sm:p-5  shadow-md dark:shadow-xl transition-all duration-300 hover:-translate-y-1 hover:border-amber-500/50 hover:shadow-[0_10px_30px_rgba(245,158,11,0.2)]">
-                    <div className="absolute -top-12 -right-12 size-24 rounded-full bg-amber-500/10 blur-xl group-hover:bg-amber-500/25 transition-all pointer-events-none" />
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 dark:bg-amber-500/20 px-2.5 py-1 text-[11px] font-black uppercase font-mono tracking-wider text-amber-800 dark:text-amber-400 border border-amber-500/30">
-                        <span>⭐</span> {nearFullCoverageLevel} Growshops
-                      </span>
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 dark:text-white/40">Casi total</span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-3">
-                      <span className="text-3xl sm:text-5xl font-black font-display font-mono tracking-tight text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-                        {(data.coverage.tiers[nearFullCoverageLevel] ?? 0) > 0 ? data.coverage.tiers[nearFullCoverageLevel] : "—"}
-                      </span>
-                      <span className="text-xs font-mono font-bold text-slate-400 dark:text-white/40 uppercase">productos</span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-black font-mono uppercase tracking-wider text-slate-700 dark:text-white/80">
-                      En {nearFullCoverageLevel} Tiendas
-                    </p>
-                  </div>
-
-                  {/* Cobertura alta */}
-                  <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c0c10]/90 p-4 sm:p-5  shadow-md dark:shadow-xl transition-all duration-300 hover:-translate-y-1 hover:border-emerald-500/50 hover:shadow-[0_10px_30px_rgba(16,185,129,0.2)]">
-                    <div className="absolute -top-12 -right-12 size-24 rounded-full bg-emerald-500/10 blur-xl group-hover:bg-emerald-500/25 transition-all pointer-events-none" />
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 dark:bg-emerald-500/20 px-2.5 py-1 text-[11px] font-black uppercase font-mono tracking-wider text-emerald-800 dark:text-emerald-400 border border-emerald-500/30">
-                        <span>⚡</span> {highCoverageLevel} Growshops
-                      </span>
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 dark:text-white/40">Media</span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-3">
-                      <span className="text-3xl sm:text-5xl font-black font-display font-mono tracking-tight text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                        {(data.coverage.tiers[highCoverageLevel] ?? 0) > 0 ? data.coverage.tiers[highCoverageLevel] : "—"}
-                      </span>
-                      <span className="text-xs font-mono font-bold text-slate-400 dark:text-white/40 uppercase">productos</span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-black font-mono uppercase tracking-wider text-slate-700 dark:text-white/80">
-                      En {highCoverageLevel} Tiendas
-                    </p>
-                  </div>
-
-                  {/* Cobertura media */}
-                  <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#0c0c10]/90 p-4 sm:p-5  shadow-md dark:shadow-xl transition-all duration-300 hover:-translate-y-1 hover:border-cyan-500/50 hover:shadow-[0_10px_30px_rgba(6,182,212,0.2)]">
-                    <div className="absolute -top-12 -right-12 size-24 rounded-full bg-cyan-500/10 blur-xl group-hover:bg-cyan-500/25 transition-all pointer-events-none" />
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 dark:bg-cyan-500/20 px-2.5 py-1 text-[11px] font-black uppercase font-mono tracking-wider text-cyan-800 dark:text-cyan-400 border border-cyan-500/30">
-                        <span>⚖️</span> {mediumCoverageLevel} Growshops
-                      </span>
-                      <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400 dark:text-white/40">Media</span>
-                    </div>
-                    <div className="flex items-baseline justify-between mt-3">
-                      <span className="text-3xl sm:text-5xl font-black font-display font-mono tracking-tight text-slate-900 dark:text-white group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors">
-                        {(data.coverage.tiers[mediumCoverageLevel] ?? 0) > 0 ? data.coverage.tiers[mediumCoverageLevel] : "—"}
-                      </span>
-                      <span className="text-xs font-mono font-bold text-slate-400 dark:text-white/40 uppercase">productos</span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-black font-mono uppercase tracking-wider text-slate-700 dark:text-white/80">
-                      En {mediumCoverageLevel} Tiendas
-                    </p>
-                  </div>
+      <main id="main-content">
+      {/* Asymmetric Editorial Paraphernalia Hero (Zero Gradients) */}
+      <section className="border-b border-black/10 dark:border-white/10 bg-[#ecece7] dark:bg-[#09090d] transition-colors duration-300">
+        <div className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 sm:py-10 lg:px-10 lg:py-12">
+          <div className={`grid gap-8 ${hasCoverageData ? "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)] lg:items-end" : ""}`}>
+            {/* Left: Thesis + Search + Utility Shortcuts */}
+            <div className="min-w-0 space-y-6">
+              <div className="space-y-3">
+                <div className="inline-flex items-center gap-2 rounded-lg border border-black/10 bg-white px-3 py-1 text-xs font-semibold text-zinc-700 dark:border-white/10 dark:bg-[#14141a] dark:text-white/75">
+                  <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
+                  <span>Índice de parafernalia</span>
+                  {totalCoverageStores > 0 ? (
+                    <span className="font-mono text-[11px] text-zinc-500 dark:text-white/45">
+                      · {totalCoverageStores} growshops
+                    </span>
+                  ) : null}
                 </div>
-              ) : null}
+
+                <h1 className="max-w-3xl font-display text-3xl font-extrabold leading-[1.03] tracking-[-0.035em] text-[#09090b] sm:text-5xl lg:text-[3.25rem] dark:text-white">
+                  Compara precios de parafernalia en Chile
+                </h1>
+                <p className="max-w-2xl text-sm leading-6 text-zinc-600 sm:text-base dark:text-white/60">
+                  Revisa y compara precios de bongs, vaporizadores, papelillos y accesorios en tiendas chilenas según los últimos registros de cada tienda.
+                </p>
+              </div>
+
+              <div className="w-full max-w-2xl">
+                <SearchBox query={query} />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                <Link
+                  className="inline-flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-zinc-800 transition-colors hover:border-accent hover:bg-accent hover:text-accent-foreground dark:border-white/15 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"
+                  href="/oportunidades"
+                >
+                  Radar de oportunidades
+                  <span aria-hidden="true">→</span>
+                </Link>
+                <Link
+                  className="inline-flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-zinc-800 transition-colors hover:border-accent hover:bg-accent hover:text-accent-foreground dark:border-white/15 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"
+                  href="/canasta"
+                >
+                  Armar canasta
+                </Link>
+                <Link
+                  className="inline-flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-zinc-800 transition-colors hover:border-accent hover:bg-accent hover:text-accent-foreground dark:border-white/15 dark:bg-[#14141a] dark:text-white/80 dark:hover:border-accent dark:hover:bg-accent dark:hover:text-accent-foreground"
+                  href="/lista"
+                >
+                  Mi lista
+                </Link>
+              </div>
             </div>
+
+            {/* Right: Compact Coverage Ledger (Replaces bloated rainbow KPI cards) */}
+            {hasCoverageData ? (
+              <div className="min-w-0 rounded-2xl border border-black/10 bg-white p-5 shadow-[0_20px_44px_-22px_rgba(9,9,11,0.14)] dark:border-white/10 dark:bg-[#0c0c10] dark:shadow-[0_24px_48px_-20px_rgba(0,0,0,0.75)]">
+                <div className="flex items-baseline justify-between gap-3 border-b border-black/10 pb-3.5 dark:border-white/10">
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-500 dark:text-white/50">Cobertura comparada</p>
+                    <p className="mt-0.5 font-display text-lg font-bold tracking-tight text-[#09090b] dark:text-white">
+                      {totalComparableProducts > 0 ? `${totalComparableProducts} referencias` : "Catálogo multi-tienda"}
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-accent px-2.5 py-1 font-mono text-xs font-bold tabular-nums text-accent-foreground">
+                    {totalCoverageStores} tiendas
+                  </span>
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  {coverageRows.map((row) => {
+                    const widthPct = row.count > 0 ? Math.max(8, Math.round((row.count / maxTierCount) * 100)) : 0;
+                    return (
+                      <div key={row.level} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-zinc-700 dark:text-white/75">
+                            {row.label}
+                            <span className="ml-1.5 font-mono text-[11px] text-zinc-400 dark:text-white/35">
+                              ({row.level}/{totalCoverageStores})
+                            </span>
+                          </span>
+                          <span className="font-mono font-bold tabular-nums text-[#09090b] dark:text-white">
+                            {row.count > 0 ? row.count : "—"}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/8 dark:bg-white/10">
+                          <div
+                            className={`h-full rounded-full ${row.highlight ? "bg-accent" : "bg-zinc-900 dark:bg-white/45"}`}
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {data.stores.length > 0 ? (
+                  <p className="mt-4 border-t border-black/10 pt-3 text-[11px] leading-5 text-zinc-500 dark:border-white/10 dark:text-white/45">
+                    Tiendas activas:{" "}
+                    <span className="text-zinc-700 dark:text-white/70">
+                      {data.stores.map((s) => s.name).join(" · ")}
+                    </span>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
+
+          {/* Signature Element: Paraphernalia Hardware Shelf */}
+          {dockCategories.length > 0 ? (
+            <div className="mt-8 border-t border-black/10 pt-6 dark:border-white/10">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-zinc-600 dark:text-white/55">
+                  Explora por tipo de parafernalia
+                </p>
+                <span className="font-mono text-[11px] text-zinc-500 dark:text-white/40">
+                  {dockCategories.length} secciones
+                </span>
+              </div>
+              <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar lg:grid lg:grid-cols-5 lg:overflow-visible">
+                {dockCategories.slice(0, 10).map((cat) => {
+                  const isActive = selectedCategory === cat.category;
+                  return (
+                    <Link
+                      key={cat.category}
+                      href={categoryLandingPath(cat.category)}
+                      className={`group flex min-w-[168px] shrink-0 items-center gap-3 rounded-2xl border px-3.5 py-3 transition-all duration-300 ease-out lg:min-w-0 ${
+                        isActive
+                          ? "border-accent bg-accent text-accent-foreground"
+                          : "border-black/10 bg-white text-[#09090b] hover:-translate-y-0.5 hover:border-accent hover:shadow-[0_14px_28px_-14px_rgba(9,9,11,0.18)] dark:border-white/10 dark:bg-[#0c0c10] dark:text-white dark:hover:border-accent dark:hover:shadow-[0_14px_28px_-14px_rgba(0,0,0,0.7)]"
+                      }`}
+                    >
+                      <span
+                        className={`grid size-9 shrink-0 place-items-center rounded-xl transition-colors ${
+                          isActive
+                            ? "bg-accent-foreground/15 text-accent-foreground"
+                            : "bg-[#f6f6f3] text-[#09090b] group-hover:bg-accent group-hover:text-accent-foreground dark:bg-[#14141a] dark:text-white/80 dark:group-hover:bg-accent dark:group-hover:text-accent-foreground"
+                        }`}
+                      >
+                        <ParaphernaliaIcon category={cat.category} className="size-[18px]" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-bold leading-tight">
+                          {getShortCategoryLabel(cat.category)}
+                        </span>
+                        <span
+                          className={`mt-0.5 block font-mono text-[11px] tabular-nums ${
+                            isActive ? "text-accent-foreground/75" : "text-zinc-500 dark:text-white/45"
+                          }`}
+                        >
+                          {cat.count} {cat.count === 1 ? "producto" : "productos"}
+                        </span>
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
 
       {/* Catalog Grid Section */}
-      <section className="mx-auto grid w-full max-w-7xl gap-8 px-5 py-10 sm:px-8 lg:grid-cols-[280px_1fr] lg:px-10">
+      <section className="mx-auto grid w-full max-w-7xl gap-8 px-5 py-10 sm:px-8 lg:grid-cols-[276px_1fr] lg:px-10">
         <aside className="lg:sticky lg:top-20 lg:self-start">
           <FiltersPanel
             activeCount={
@@ -225,6 +308,7 @@ export default async function Home({ searchParams }: HomeProps) {
             <BrandFilters brands={data.brands} query={query} category={selectedCategory} selectedBrand={selectedBrand} sort={sort} minPrice={params.minPrice ?? ""} maxPrice={params.maxPrice ?? ""} stores={selectedStores} />
 
             <StoreFilters
+              brand={selectedBrand}
               stores={data.stores.map((s) => ({ slug: s.slug, name: s.name }))}
               selectedStores={selectedStores}
               query={query}
@@ -234,19 +318,22 @@ export default async function Home({ searchParams }: HomeProps) {
               maxPrice={params.maxPrice ?? ""}
             />
 
-            <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0c0c10]/90 p-5  shadow-md transition-colors duration-300">
-              <h2 className="text-base font-black uppercase tracking-widest font-mono text-slate-900 dark:text-white">Visitar tiendas</h2>
-              <div className="mt-4 space-y-2.5">
+            <div className="rounded-2xl border border-black/10 bg-white p-5 transition-colors dark:border-white/10 dark:bg-[#0c0c10]">
+              <h2 className="font-display text-base font-bold tracking-tight text-[#09090b] dark:text-white">Visitar tiendas</h2>
+              <div className="mt-3.5 space-y-2">
                 {data.stores.map((store) => (
                   <a
-                    className="block rounded-xl bg-slate-100 dark:bg-white/[0.03] px-4 py-3 text-xs font-mono font-bold text-slate-800 dark:text-white transition hover:bg-slate-200 dark:hover:bg-white/10 hover:border-accent/50 border border-slate-200/60 dark:border-white/5"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-black/8 bg-[#f6f6f3] px-3.5 py-2.5 text-xs font-semibold text-zinc-800 transition-colors hover:border-accent hover:bg-white dark:border-white/8 dark:bg-[#14141a] dark:text-white/85 dark:hover:border-accent"
                     href={store.baseUrl}
                     key={store.slug}
                     rel="noreferrer"
                     target="_blank"
                   >
-                    {store.name}
-                    <span className="block text-[10px] font-medium text-slate-500 dark:text-white/40 font-mono uppercase tracking-wider mt-0.5">{store.platform}</span>
+                    <span className="min-w-0 truncate">
+                      <span className="block truncate font-semibold">{store.name}</span>
+                      <span className="block font-mono text-[10px] text-zinc-500 dark:text-white/40">{store.platform}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-zinc-400 dark:text-white/40">↗</span>
                   </a>
                 ))}
               </div>
@@ -254,23 +341,31 @@ export default async function Home({ searchParams }: HomeProps) {
           </FiltersPanel>
         </aside>
 
-        <section>
+        <section className="min-w-0">
           <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
-              <p className="text-sm font-bold uppercase tracking-[0.2em] text-accent-text font-mono">
+              <p className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-accent-text">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
                 {data.dbReady ? "Catálogo actualizado" : "Base de datos pendiente"}
               </p>
-              <h2 className="mt-1 text-3xl font-black tracking-[-0.04em] sm:text-5xl text-zinc-900 dark:text-white">
+              <h2 className="mt-1 font-display text-2xl font-extrabold tracking-[-0.03em] text-[#09090b] sm:text-4xl dark:text-white">
                 Comparaciones encontradas
               </h2>
             </div>
-            <p className="max-w-md text-sm leading-6 text-zinc-600 dark:text-white/50">
+            <p className="max-w-md text-sm leading-6 text-zinc-600 dark:text-white/55">
               Solo mostramos productos disponibles en 2 o más tiendas. Confirma stock y despacho en la tienda original.
             </p>
           </div>
 
-          <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-black/10 dark:border-white/10 bg-white/80 dark:bg-[#0d0d12]/80 p-4  shadow-lg transition-colors duration-300">
+          <ActiveCatalogFilters
+            filters={{ query, category: selectedCategory, brand: selectedBrand, sort, minPrice: params.minPrice ?? "", maxPrice: params.maxPrice ?? "", stores: selectedStores }}
+            brandLabel={data.brands.find((brand) => brand.brandKey === selectedBrand)?.brand}
+            stores={data.stores.map((store) => ({ slug: store.slug, name: store.name }))}
+          />
+
+          <div className="mb-5 rounded-2xl border border-black/10 bg-white p-4 transition-colors dark:border-white/10 dark:bg-[#0c0c10]">
             <SortControls
+              brand={selectedBrand}
               sort={sort}
               minPrice={params.minPrice ?? ""}
               maxPrice={params.maxPrice ?? ""}
@@ -295,14 +390,23 @@ export default async function Home({ searchParams }: HomeProps) {
                 startPage={data.page}
                 totalPages={data.totalPages}
               />
+
+              <CatalogPagination
+                basePath="/"
+                currentPage={data.page}
+                currentParams={params}
+                isLanding={false}
+                totalPages={data.totalPages}
+              />
             </>
           ) : (
             <EmptyState dbReady={data.dbReady} variant="catalog" />
           )}
         </section>
       </section>
+      </main>
 
       <SiteFooter />
-    </main>
+    </div>
   );
 }

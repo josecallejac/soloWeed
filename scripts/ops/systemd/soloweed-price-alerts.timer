@@ -1,0 +1,12 @@
+[Unit]
+Description=Alertas de precio SoloWeed (diario 09:00)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 America/Santiago
+Persistent=true
+RandomizedDelaySec=10min
+AccuracySec=1min
+Unit=soloweed-price-alerts.service
+
+[Install]
+WantedBy=timers.target

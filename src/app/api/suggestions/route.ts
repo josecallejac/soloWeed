@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { brandLandingPath } from "@/lib/catalog-landing";
 import { prisma } from "@/lib/prisma";
 import { getSearchTerms } from "@/lib/catalog-search";
 import { normalizeForSearch } from "@/lib/tokenize";
@@ -14,7 +15,7 @@ type Suggestion = {
 };
 
 export async function GET(request: Request) {
-  const query = new URL(request.url).searchParams.get("q")?.trim() ?? "";
+  const query = (new URL(request.url).searchParams.get("q")?.trim() ?? "").slice(0, 80);
   const normalizedQuery = normalizeForSearch(query).slice(0, 80);
   const terms = getSearchTerms(normalizedQuery);
 
@@ -55,7 +56,7 @@ export async function GET(request: Request) {
         brand: { not: null, contains: query, mode: "insensitive" },
         offers: { some: { store: { enabled: true } } },
       },
-      select: { brand: true },
+      select: { brand: true, brandKey: true },
       distinct: ["brand"],
       orderBy: { brand: "asc" },
       take: 3,
@@ -65,7 +66,8 @@ export async function GET(request: Request) {
       const id = `brand-${brand.brand.toLowerCase()}`;
       if (seen.has(id)) continue;
       seen.add(id);
-      suggestions.push({ id, label: brand.brand, detail: "Buscar marca", href: null, type: "marca" });
+      const href = brand.brandKey ? brandLandingPath(brand.brandKey) : null;
+      suggestions.push({ id, label: brand.brand, detail: href ? "Ver marca" : "Buscar marca", href, type: "marca" });
     }
 
     return NextResponse.json({ suggestions: suggestions.slice(0, 10) });
